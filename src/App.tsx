@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import './App.css'
+import './polish.css'
 
 type Role = 'USER' | 'ADMIN'
 type Profile = {
@@ -299,9 +300,9 @@ function App() {
       </aside>
       <main className="main-content">
         <header className="topbar">
-          <div><div className="eyebrow">{isAdmin ? 'COMMAND · ADMINISTRATOR' : 'PERSONNEL · SELF SERVICE'}</div><h1>{navItems.find((item) => item.id === tab)?.label ?? 'Coy leave portal'}</h1></div>
-          <div className="topbar-actions"><label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`2027-${String(index + 1).padStart(2, '0')}`}>{label} 2027</option>)}</select></label>
-            <div className="top-user"><span className="online-dot" /><span>{profile.role}</span></div></div>
+          <div><div className="eyebrow">{isAdmin ? 'COMMAND · ADMINISTRATOR' : 'CRPF PERSONNEL · SELF SERVICE'}</div><h1>{navItems.find((item) => item.id === tab)?.label ?? 'Coy leave portal'}</h1></div>
+          <div className="topbar-actions">{isAdmin && <label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`2027-${String(index + 1).padStart(2, '0')}`}>{label} 2027</option>)}</select></label>}
+            <div className="top-user"><span className="online-dot" /><span>{profile.role === 'ADMIN' ? 'COMMAND ADMIN' : 'ACTIVE PERSONNEL'}</span></div></div>
         </header>
         {loadError && isAdmin && <div className="page-pad"><ErrorText>{loadError}</ErrorText></div>}
         <div className="page-pad">
