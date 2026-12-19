@@ -1,0 +1,206 @@
+-- Accept future leave dates in any calendar year and keep every application visible.
+drop trigger if exists enforce_active_leave_year on public.leave_applications;
+
+create or replace function public.submit_guest_leave(
+  p_fno text,
+  p_rank text,
+  p_full_name text,
+  p_platoon text,
+  p_leave_type text,
+  p_start date,
+  p_end date,
+  p_contact text,
+  p_reason text default '',
+  p_ticket boolean default false,
+  p_ticket_mode text default null,
+  p_ticket_from text default null,
+  p_ticket_to text default null
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_fno text := upper(trim(coalesce(p_fno, '')));
+  v_rank text := upper(trim(coalesce(p_rank, '')));
+  v_name text := trim(coalesce(p_full_name, ''));
+  v_platoon text := trim(coalesce(p_platoon, ''));
+  v_contact text := trim(coalesce(p_contact, ''));
+  v_type text := upper(trim(coalesce(p_leave_type, '')));
+  v_leave_year integer;
+  pol public.leave_policy%rowtype;
+  inserted_id uuid;
+  used_el integer;
+  used_cl integer;
+  base_el integer := 0;
+  base_cl integer := 0;
+  days_requested integer;
+  new_el integer;
+  new_cl integer;
+begin
+  if v_fno !~ '^[A-Z0-9/-]{1,24}$' then raise exception 'Enter a valid Force Number'; end if;
+  if v_rank not in ('INSP', 'SI', 'ASI', 'HC', 'CT') then raise exception 'Choose a valid rank'; end if;
+  if length(v_name) not between 2 and 120 then raise exception 'Enter your full name'; end if;
+  if length(v_platoon) > 40 then raise exception 'Platoon name is too long'; end if;
+  if v_contact !~ '^[+]?[0-9 ()-]{7,20}$' then raise exception 'Enter a valid contact number'; end if;
+  if v_type not in ('E_L', 'C_L', 'E_L_CL', 'R_H', 'MEDICAL_LKD', 'PATERNITY_SPL') then raise exception 'Choose a valid leave type'; end if;
+  if p_end is null or p_start is null or p_end < p_start then raise exception 'Choose valid leave dates'; end if;
+  v_leave_year := extract(year from p_start)::integer;
+  if extract(year from p_end)::integer <> v_leave_year then
+    raise exception 'Choose dates within the same calendar year';
+  end if;
+  if length(coalesce(p_reason, '')) > 1000 then raise exception 'The reason is too long'; end if;
+  if p_ticket and (
+    p_ticket_mode <> 'RAIL'
+    or nullif(trim(coalesce(p_ticket_from, '')), '') is null
+    or nullif(trim(coalesce(p_ticket_to, '')), '') is null
+  ) then raise exception 'Government ticket transport is limited to Rail; enter the route'; end if;
+
+  select * into pol from public.leave_policy where id = true;
+  if not found then raise exception 'Leave policy is not configured'; end if;
+  days_requested := p_end - p_start + 1;
+  if days_requested > pol.el_quota + pol.cl_quota then raise exception 'Requested leave exceeds the maximum allowed days'; end if;
+
+  new_el := case v_type when 'E_L' then days_requested when 'E_L_CL' then greatest(0, days_requested - 5) else 0 end;
+  new_cl := case v_type when 'C_L' then days_requested when 'E_L_CL' then least(5, days_requested) else 0 end;
+
+  perform pg_advisory_xact_lock(hashtext('public-leave-' || v_fno || '-' || v_leave_year));
+  if exists (
+    select 1 from public.leave_applications la
+    where upper(la.fno) = v_fno and la.status in ('PENDING', 'SANCTIONED')
+      and la.start_date <= p_end and la.end_date >= p_start
+  ) then raise exception 'You already have an application for dates that overlap this range'; end if;
+
+  select coalesce(max(case when p.balance_year = v_leave_year then p.base_el_used else 0 end), 0),
+    coalesce(max(case when p.balance_year = v_leave_year then p.base_cl_used else 0 end), 0)
+  into base_el, base_cl from public.profiles p
+  where upper(p.fno) = v_fno and p.role = 'USER' and p.status <> 'INACTIVE' and p.deleted_at is null;
+
+  select base_el + coalesce(sum(el_days) filter (where status = 'SANCTIONED'), 0),
+    base_cl + coalesce(sum(cl_days) filter (where status = 'SANCTIONED'), 0)
+  into used_el, used_cl from public.leave_applications la
+  where upper(la.fno) = v_fno and extract(year from la.start_date)::integer = v_leave_year;
+  if used_el + new_el > pol.el_quota or used_cl + new_cl > pol.cl_quota then
+    raise exception 'Requested leave exceeds the available leave balance for %', v_leave_year;
+  end if;
+
+  insert into public.leave_applications(
+    profile_id, fno, rank, full_name, platoon, leave_type, start_date, end_date,
+    govt_ticket, ticket_mode, ticket_from, ticket_to, contact, reason
+  ) values (
+    null, v_fno, v_rank, v_name, v_platoon, v_type, p_start, p_end,
+    coalesce(p_ticket, false), case when p_ticket then p_ticket_mode else null end,
+    case when p_ticket then left(trim(p_ticket_from), 100) else null end,
+    case when p_ticket then left(trim(p_ticket_to), 100) else null end,
+    v_contact, left(trim(coalesce(p_reason, '')), 1000)
+  ) returning id into inserted_id;
+
+  return inserted_id;
+end;
+$$;
+
+revoke all on function public.submit_guest_leave(text,text,text,text,text,date,date,text,text,boolean,text,text,text)
+  from public, anon, authenticated;
+grant execute on function public.submit_guest_leave(text,text,text,text,text,date,date,text,text,boolean,text,text,text)
+  to service_role;
+
+create or replace function public.admin_set_leave_status(
+  p_id uuid,
+  p_status text,
+  p_remarks text default '',
+  p_emergency_override boolean default false
+) returns public.leave_applications
+language plpgsql security definer set search_path = '' as $$
+declare
+  a public.leave_applications%rowtype;
+  pol public.leave_policy%rowtype;
+  seg_start date;
+  seg_end date;
+  cap integer;
+  d date;
+  seat_count integer;
+  rank_total integer;
+  on_leave integer;
+  min_present integer;
+  cutoff_for_year date;
+  cutoff_month integer;
+  cutoff_day integer;
+begin
+  if not public.is_admin() then raise exception 'Admin access required'; end if;
+  if p_status not in ('SANCTIONED', 'REJECTED') then raise exception 'Invalid decision'; end if;
+  select * into a from public.leave_applications where id = p_id for update;
+  if not found then raise exception 'Application not found'; end if;
+  if a.status <> 'PENDING' then raise exception 'Application is no longer pending'; end if;
+  select * into pol from public.leave_policy where id = true;
+  if not found then raise exception 'Leave policy is not configured'; end if;
+  perform pg_advisory_xact_lock(hashtext('leave-seat-cap-' || extract(year from a.start_date)::integer));
+
+  cutoff_month := extract(month from pol.early_cutoff)::integer;
+  cutoff_day := extract(day from pol.early_cutoff)::integer;
+  if p_status = 'SANCTIONED' then
+    for d in select generate_series(a.start_date, a.end_date, interval '1 day')::date loop
+      select greatest(
+        count(*)::integer,
+        coalesce((pol.posted_strength ->> a.rank)::integer, 0)
+      ) into rank_total
+      from public.profiles
+      where status = 'ACTIVE' and deleted_at is null and role = 'USER' and rank = a.rank;
+
+      select count(distinct upper(la.fno)) into on_leave
+      from public.leave_applications la
+      where la.status = 'SANCTIONED' and la.rank = a.rank
+        and la.start_date <= d and la.end_date >= d
+        and (la.profile_id is null or exists (
+          select 1 from public.profiles pr
+          where pr.id = la.profile_id and pr.status = 'ACTIVE' and pr.deleted_at is null
+        ));
+
+      select coalesce((pol.minimum_present ->> a.rank)::integer, 0) into min_present;
+      if rank_total - on_leave - 1 < min_present and not p_emergency_override then
+        raise exception 'Rank minimum would be breached for % on %', a.rank, d;
+      end if;
+    end loop;
+
+    for d in select generate_series(a.start_date, a.end_date, interval '1 day')::date loop
+      cutoff_for_year := make_date(extract(year from d)::integer, cutoff_month, 1);
+      cutoff_for_year := cutoff_for_year + least(
+        cutoff_day,
+        extract(day from (cutoff_for_year + interval '1 month - 1 day'))::integer
+      ) - 1;
+      if date_trunc('month', d) = date_trunc('month', cutoff_for_year) then
+        seg_start := case when d <= cutoff_for_year then date_trunc('month', cutoff_for_year)::date else cutoff_for_year + 1 end;
+        seg_end := case when d <= cutoff_for_year then cutoff_for_year else (date_trunc('month', cutoff_for_year) + interval '1 month - 1 day')::date end;
+        cap := case when d <= cutoff_for_year then pol.pre_june_seat_cap else pol.post_june_seat_cap end;
+      else
+        seg_start := date_trunc('month', d)::date;
+        seg_end := (date_trunc('month', d) + interval '1 month - 1 day')::date;
+        cap := case when d <= cutoff_for_year then pol.pre_june_seat_cap else pol.post_june_seat_cap end;
+      end if;
+
+      select count(distinct upper(la.fno)) into seat_count
+      from public.leave_applications la
+      where la.status = 'SANCTIONED'
+        and la.start_date <= seg_end and la.end_date >= seg_start
+        and (la.profile_id is null or exists (
+          select 1 from public.profiles pr
+          where pr.id = la.profile_id and pr.status = 'ACTIVE' and pr.deleted_at is null
+        ));
+      if seat_count >= cap and not p_emergency_override then
+        raise exception 'Coy seat cap of % would be exceeded in %', cap, to_char(d, 'Mon');
+      end if;
+    end loop;
+  end if;
+
+  update public.leave_applications
+  set status = p_status, remarks = left(coalesce(p_remarks, ''), 1000), action_by = auth.uid(), action_at = now(), updated_at = now()
+  where id = p_id returning * into a;
+
+  insert into public.audit_log(actor, actor_fno, action, target, before_data, after_data, metadata)
+  select auth.uid(), fno, 'LEAVE_' || p_status, a.fno,
+    jsonb_build_object('application_id', p_id, 'status', 'PENDING'),
+    jsonb_build_object('status', p_status, 'remarks', left(coalesce(p_remarks, ''), 1000)),
+    jsonb_build_object('emergency_override', p_emergency_override)
+  from public.profiles where id = auth.uid();
+
+  return a;
+end;
+$$;
+
+comment on column public.leave_policy.leave_year is 'Reference calendar year for leave quota configuration; applications are accepted in any calendar year.';

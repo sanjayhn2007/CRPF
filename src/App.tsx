@@ -55,18 +55,10 @@ const requestTypes: Record<string, string> = {
   PROFILE_CORRECTION: 'Profile correction', PASSWORD_RESET: 'Password reset', LEAVE_CHANGE: 'Leave cancellation / modification',
   BALANCE_CORRECTION: 'Leave balance correction', TICKET_CHANGE: 'Govt ticket change', GENERAL_QUERY: 'General query',
 }
-const months = Array.from({ length: 12 }, (_, index) => new Date(2000, index, 1).toLocaleString('en', { month: 'long' }))
 const niceDate = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 const dateInputValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const leaveLabel = (value: string) => leaveTypes[value] ?? value.replaceAll('_', ' ')
 const requestLabel = (value: string) => requestTypes[value] ?? value.replaceAll('_', ' ')
-const monthIndex = (month: string) => Number(month.slice(5, 7)) - 1
-const overlapsMonth = (item: Leave, month: number, year: number) => {
-  const start = `${year}-${String(month + 1).padStart(2, '0')}-01`
-  const end = new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10)
-  return item.start_date <= end && item.end_date >= start
-}
-const activeLeave = (item: Leave) => item.status === 'SANCTIONED'
 const daysThrough = (start: string, end: string, cutoff: string, year: number) => {
   const first = Math.max(new Date(`${start}T00:00:00Z`).getTime(), Date.parse(`${year}-01-01T00:00:00Z`))
   const last = Math.min(new Date(`${end}T00:00:00Z`).getTime(), new Date(`${cutoff}T00:00:00Z`).getTime())
@@ -102,8 +94,7 @@ function App() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [authNotice, setAuthNotice] = useState('')
   const [booting, setBooting] = useState(Boolean(supabase))
-  const [tab, setTab] = useState<Tab>('overview')
-  const [month, setMonth] = useState('all')
+  const [tab, setTab] = useState<Tab>('sanction')
   const [leaves, setLeaves] = useState<Leave[]>([])
   const [requests, setRequests] = useState<RequestRow[]>([])
   const [profiles, setProfiles] = useState<Profile[]>([])
@@ -116,7 +107,7 @@ function App() {
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('PENDING')
+  const [statusFilter, setStatusFilter] = useState('ALL')
   const [createDefaults, setCreateDefaults] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '' })
   const lastAction = useRef(0)
 
@@ -144,7 +135,7 @@ function App() {
       await supabase.auth.signOut()
       return
     }
-    setTab('overview')
+    setTab(data.role === 'ADMIN' ? 'sanction' : 'apply')
     if (data.role === 'ADMIN' && !isAdminRoute) window.history.replaceState(null, '', '/admin/login')
     setProfile(data as Profile)
     if (data.status !== 'ACTIVE' && data.status !== 'LOCKED' && data.status !== 'PENDING') {
@@ -205,35 +196,17 @@ function App() {
     if (!supabase || !session || !profile) return
     setLoading(true)
     setLoadError('')
-    const policyRes = await supabase.from('leave_policy').select('*').eq('id', true).single()
-    if (!policyRes.error && policyRes.data) setPolicy(policyRes.data as LeavePolicy)
-    const activeYear = policyRes.data?.leave_year
-    const [leaveRes, requestRes, profilesRes, auditRes] = await Promise.all([
-      activeYear
-        ? supabase.from('leave_applications').select('*').gte('start_date', `${activeYear}-01-01`).lte('start_date', `${activeYear}-12-31`).order('created_at', { ascending: false }).limit(500)
-        : Promise.resolve({ data: null, error: policyRes.error ?? new Error('Leave policy is not configured') }),
-      profile.role === 'ADMIN' ? supabase.from('requests').select('*,profile:profiles(fno,full_name,rank)').order('created_at', { ascending: false }).limit(500) : Promise.resolve({ data: [], error: null }),
-      profile.role === 'ADMIN' ? supabase.from('profiles').select('*').order('rank').order('fno').limit(250) : Promise.resolve({ data: [], error: null }),
-      profile.role === 'ADMIN' ? supabase.from('audit_log').select('*').order('at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
-    ])
-    if (!leaveRes.error) setLeaves((leaveRes.data ?? []) as Leave[])
-    if (!requestRes.error) setRequests((requestRes.data ?? []) as RequestRow[])
-    if (!profilesRes.error) setProfiles((profilesRes.data ?? []) as Profile[])
-    if (!auditRes.error) setAudit((auditRes.data ?? []) as Record<string, unknown>[])
-    const failedSections = [
-      [leaveRes.error, 'leave applications'],
-      [requestRes.error, 'support requests'],
-      [profilesRes.error, 'personnel records'],
-      [auditRes.error, 'audit history'],
-    ].filter(([error]) => Boolean(error)).map(([, section]) => String(section))
-    if (policyRes.error || !policyRes.data) {
-      setLoadError('Coy policy could not be loaded. Retry, or sign out and sign in again. If the problem continues, ask an administrator to check database access.')
-    } else if (failedSections.length > 0) {
-      const sections = failedSections.length === 1
-        ? failedSections[0]
-        : `${failedSections.slice(0, -1).join(', ')} and ${failedSections.at(-1)}`
-      setLoadError(`Could not load ${sections}. Retry to fetch the latest records.`)
+    const { data, error } = await supabase.functions.invoke('coy-portal', { body: { op: 'admin_data' } })
+    if (error || data?.error || !data?.policy) {
+      setLoadError(data?.error ?? await functionErrorMessage(error, 'Could not load the administrator data. Refresh and try again.'))
+      setLoading(false)
+      return
     }
+    setPolicy(data.policy as LeavePolicy)
+    setLeaves((data.leaves ?? []) as Leave[])
+    setRequests((data.requests ?? []) as RequestRow[])
+    setProfiles((data.profiles ?? []) as Profile[])
+    setAudit((data.audit ?? []) as Record<string, unknown>[])
     setLoading(false)
   }, [session, profile])
 
@@ -280,7 +253,7 @@ function App() {
   const openRequests = requests.filter((item) => item.status === 'OPEN').length
   const navItems: { id: Tab; label: string; mobileLabel: string; icon: string; badge?: number }[] = isAdmin
     ? [
-        { id: 'overview', label: 'Overview', mobileLabel: 'Home', icon: 'grid' }, { id: 'sanction', label: 'Leave approvals', mobileLabel: 'Approvals', icon: 'clock' },
+        { id: 'overview', label: 'Overview', mobileLabel: 'Home', icon: 'grid' }, { id: 'sanction', label: 'Applications', mobileLabel: 'Apps', icon: 'clock' },
         { id: 'inbox', label: 'Requests', mobileLabel: 'Requests', icon: 'inbox', badge: openRequests }, { id: 'users', label: 'Personnel', mobileLabel: 'People', icon: 'users' },
         { id: 'audit', label: 'Audit log', mobileLabel: 'Audit', icon: 'shield' },
       ]
@@ -305,23 +278,23 @@ function App() {
         <div className="sidebar-bottom">
           <div className="profile-mini"><div className="avatar">{profile.full_name.slice(0, 1).toUpperCase()}</div><div><b>{profile.full_name}</b><span>{profile.rank} · F/No {profile.fno}</span></div></div>
           <button className="nav-item logout" onClick={() => void supabase.auth.signOut()}><Icon name="logout" /><span>Sign out</span></button>
-          <div className="sidebar-foot">{policy.leave_year} COMPANY LEAVE OPERATIONS<br />Access is recorded for audit.</div>
+          <div className="sidebar-foot">CRPF PERSONNEL LEAVE<br />Access is recorded for audit.</div>
         </div>
       </aside>
       <main className="main-content">
         <header className="topbar">
           <div><div className="eyebrow">{isAdmin ? 'COMMAND · ADMINISTRATOR' : 'CRPF PERSONNEL · SELF SERVICE'}</div><h1>{navItems.find((item) => item.id === tab)?.label ?? 'Coy leave portal'}</h1></div>
-          <div className="topbar-actions"><LanguageToggle />{isAdmin && <><button className="button secondary admin-refresh" aria-label="Refresh portal data" title="Refresh portal data" onClick={() => void refreshData()} disabled={loading}><span className="refresh-full">{loading ? 'Refreshing…' : 'Refresh'}</span><span className="refresh-compact" aria-hidden="true">↻</span></button><label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`${policy.leave_year}-${String(index + 1).padStart(2, '0')}`}>{label} {policy.leave_year}</option>)}</select></label></>}
+          <div className="topbar-actions"><LanguageToggle />{isAdmin && <button className="button secondary admin-refresh" aria-label="Refresh portal data" title="Refresh portal data" onClick={() => void refreshData()} disabled={loading}><span className="refresh-full">{loading ? 'Refreshing…' : 'Refresh'}</span><span className="refresh-compact" aria-hidden="true">↻</span></button>}
             <div className="top-user"><span className="online-dot" /><span>{profile.role === 'ADMIN' ? 'COMMAND ADMIN' : 'ACTIVE PERSONNEL'}</span></div></div>
         </header>
-        {loadError && isAdmin && <div className="page-pad portal-alert-wrap"><div className="portal-load-alert" role="alert"><span className="portal-load-alert-icon"><Icon name="file" /></span><div className="portal-load-alert-copy"><strong>Some information is unavailable</strong><span>{loadError}</span></div><button className="button secondary compact-button" onClick={() => void refreshData()} disabled={loading}>{loading ? 'Retrying…' : 'Retry'}</button></div></div>}
+        {loadError && isAdmin && <div className="page-pad portal-alert-wrap"><div className="portal-load-alert" role="alert"><span className="portal-load-alert-icon"><Icon name="file" /></span><div className="portal-load-alert-copy"><strong>Couldn’t load administrator data</strong><span>{loadError}</span></div><button className="button secondary compact-button" onClick={() => void refreshData()} disabled={loading}>{loading ? 'Retrying…' : 'Refresh'}</button></div></div>}
         <div className="page-pad">
-          {tab === 'overview' && isAdmin && <Overview profile={profile} profiles={profiles} leaves={leaves} month={month} policy={policy} onExport={() => exportCsv(leaves, `crpf-applications-${policy.leave_year}.csv`)} />}
+          {tab === 'overview' && isAdmin && <Overview profile={profile} profiles={profiles} leaves={leaves} onReview={() => setTab('sanction')} onExport={() => exportCsv(leaves, 'crpf-applications.csv')} />}
           {tab === 'apply' && !isAdmin && <ApplyLeave profile={profile} leaves={leaves} policy={policy} notify={announce} onSubmitted={refreshData} />}
           {tab === 'status' && !isAdmin && <MyStatus profile={profile} leaves={leaves} policy={policy} onChanged={refreshData} />}
           {tab === 'personnel' && !isAdmin && <PersonnelDirectory rows={personnel} loading={personnelLoading} error={personnelError} onRetry={() => void loadPersonnel()} />}
           {tab === 'my-requests' && !isAdmin && <RequestsPage profile={profile} requests={requests.filter((item) => item.profile_id === profile.id)} leaves={leaves.filter((item) => item.profile_id === profile.id)} policy={policy} notify={announce} onChanged={refreshData} />}
-          {tab === 'sanction' && isAdmin && <SanctionDesk leaves={leaves} profiles={profiles} month={month} policy={policy} statusFilter={statusFilter} setStatusFilter={setStatusFilter} notify={announce} onChanged={refreshData} />}
+          {tab === 'sanction' && isAdmin && <SanctionDesk leaves={leaves} statusFilter={statusFilter} setStatusFilter={setStatusFilter} notify={announce} onChanged={refreshData} />}
           {tab === 'inbox' && isAdmin && <RequestsInbox requests={requests.filter((item) => ['OPEN', 'REPLIED'].includes(item.status))} notify={announce} onChanged={refreshData} />}
           {tab === 'users' && isAdmin && <UserManagement profiles={profiles} policy={policy} search={search} setSearch={setSearch} defaults={createDefaults} setDefaults={setCreateDefaults} notify={announce} onChanged={refreshData} />}
           {tab === 'audit' && isAdmin && <AuditLog rows={audit} />}
@@ -343,7 +316,7 @@ function SetupScreen() {
 }
 
 function PublicLeavePortal() {
-  const [policy, setPolicy] = useState<{ leave_year: number; el_quota: number; cl_quota: number } | null>(null)
+  const [policy, setPolicy] = useState<{ el_quota: number; cl_quota: number } | null>(null)
   const [form, setForm] = useState({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', leave_type: '', start_date: '', end_date: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', ticket_from: '', ticket_to: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -351,8 +324,6 @@ function PublicLeavePortal() {
   const [applicationStatus, setApplicationStatus] = useState<{ status: string; remarks: string; start_date: string; end_date: string; leave_type: string } | null>(null)
   const [statusLoading, setStatusLoading] = useState(false)
   const [statusError, setStatusError] = useState('')
-  const yearStart = policy ? `${policy.leave_year}-01-01` : undefined
-  const yearEnd = policy ? `${policy.leave_year}-12-31` : undefined
   const loadApplicationStatus = useCallback(async (id: string) => {
     setStatusLoading(true)
     const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'guest_leave_status', application_id: id } })
@@ -368,7 +339,7 @@ function PublicLeavePortal() {
     if (reference) void Promise.resolve().then(() => loadApplicationStatus(reference))
     void supabase?.functions.invoke('coy-portal', { body: { op: 'public_policy' } }).then(({ data, error: invokeError }) => {
     if (invokeError || !data?.policy) setError('Leave details are temporarily unavailable. Please try again later.')
-    else setPolicy(data.policy as { leave_year: number; el_quota: number; cl_quota: number })
+    else setPolicy(data.policy as { el_quota: number; cl_quota: number })
   })
   }, [reference, loadApplicationStatus])
   useEffect(() => {
@@ -392,9 +363,9 @@ function PublicLeavePortal() {
   return <main className="public-portal">
     <header className="public-header"><a className="public-brand" href="/"><CrpfLogo /><span><b>CRPF · COY LEAVE</b><small>PERSONNEL SERVICES</small></span></a><div className="public-header-actions"><LanguageToggle /><a className="admin-entry" href="/admin/login">Administrator sign in</a></div></header>
     <section className="public-hero"><div className="public-hero-copy"><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1>Leave services,<br /><em>with clarity and care.</em></h1><p>A simple service for personnel to apply for leave. No account or password is needed.</p></div><CrpfLogo className="public-hero-emblem" /></section>
-    <section className="public-form-wrap"><div className="public-form-heading"><div><div className="eyebrow">{policy ? `LEAVE YEAR ${policy.leave_year}` : 'PERSONNEL SERVICES'}</div><h2>Leave application</h2><p>Enter your details and leave dates below. No account or password is needed.</p></div>{policy && <div className="quota-note">Earned leave <b>{policy.el_quota} days</b><span>·</span> Casual leave <b>{policy.cl_quota} days</b></div>}</div>
+    <section className="public-form-wrap"><div className="public-form-heading"><div><div className="eyebrow">PERSONNEL SERVICES</div><h2>Leave application</h2><p>Enter your details and leave dates below. No account or password is needed.</p></div>{policy && <div className="quota-note">Earned leave <b>{policy.el_quota} days</b><span>·</span> Casual leave <b>{policy.cl_quota} days</b></div>}</div>
       {reference ? <div className="submission-success" role="status"><div className={`success-mark ${applicationStatus?.status === 'REJECTED' ? 'rejected' : ''}`}>{applicationStatus?.status === 'REJECTED' ? '!' : applicationStatus?.status === 'SANCTIONED' ? '✓' : '…'}</div><h2>{applicationStatus?.status === 'SANCTIONED' ? 'Application approved' : applicationStatus?.status === 'REJECTED' ? 'Application not approved' : 'Waiting for approval'}</h2><p>{applicationStatus?.status === 'SANCTIONED' ? 'Your leave application has been approved by the command team.' : applicationStatus?.status === 'REJECTED' ? 'The command team has reviewed your application.' : 'Your application is with the command team. This screen will update when they make a decision.'}</p><strong>{reference}</strong>{applicationStatus && <p className="public-status-dates">{leaveLabel(applicationStatus.leave_type)} · {niceDate(applicationStatus.start_date)} – {niceDate(applicationStatus.end_date)}</p>}{applicationStatus?.remarks && <div className="public-decision-note"><b>Message from command</b><span>{applicationStatus.remarks}</span></div>}{statusError && <ErrorText>{statusError}</ErrorText>}{(!applicationStatus || applicationStatus.status === 'PENDING') && <button className="button secondary" type="button" disabled={statusLoading} onClick={() => void loadApplicationStatus(reference)}>{statusLoading ? 'Checking…' : 'Check status'}</button>}{applicationStatus && applicationStatus.status !== 'PENDING' && <button className="button primary" onClick={reset}>Apply again</button>}</div> : <form className="public-form" onSubmit={(event) => void submit(event)}>
-        <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label><label>Leave type<select required value={form.leave_type} onChange={(e) => setForm({ ...form, leave_type: e.target.value })}><option value="">Choose leave type</option>{Object.entries(leaveTypes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Start date<input required type="date" min={yearStart} max={yearEnd} value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value, end_date: e.target.value > form.end_date ? '' : form.end_date })} /></label><label>End date<input required type="date" min={form.start_date || yearStart} max={yearEnd} value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} /></label></div>
+        <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label><label>Leave type<select required value={form.leave_type} onChange={(e) => setForm({ ...form, leave_type: e.target.value })}><option value="">Choose leave type</option>{Object.entries(leaveTypes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Start date<input required type="date" min={dateInputValue(new Date())} value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value, end_date: e.target.value > form.end_date ? '' : form.end_date })} /></label><label>End date<input required type="date" min={form.start_date || dateInputValue(new Date())} value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} /></label></div>
         <label>Reason (optional)<textarea rows={3} maxLength={1000} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
         <label className="public-checkbox"><input type="checkbox" checked={form.govt_ticket} onChange={(e) => setForm({ ...form, govt_ticket: e.target.checked })} /> Government ticket required</label>
         {form.govt_ticket && <div className="public-field-grid ticket-fields"><label>Mode of transport<select value="RAIL" disabled><option value="RAIL">Rail</option></select></label><label>From<input required value={form.ticket_from} onChange={(e) => setForm({ ...form, ticket_from: e.target.value })} /></label><label>To<input required value={form.ticket_to} onChange={(e) => setForm({ ...form, ticket_to: e.target.value })} /></label></div>}
@@ -444,55 +415,17 @@ function MetricCard({ label, value, note, accent, icon }: { label: string; value
   return <div className={`metric-card ${accent ?? ''}`}><div className="metric-top"><span>{label}</span><div className="metric-icon"><Icon name={icon} /></div></div><strong>{value}</strong><small>{note}</small></div>
 }
 
-function Overview({ profile, profiles, leaves, month, policy, onExport }: { profile: Profile; profiles: Profile[]; leaves: Leave[]; month: string; policy: LeavePolicy; onExport: () => void }) {
-  const active = profiles.filter((item) => item.status === 'ACTIVE' && !item.deleted_at)
-  const pending = leaves.filter((item) => item.status === 'PENDING' && (month === 'all' || overlapsMonth(item, monthIndex(month), policy.leave_year))).length
-  const sanctioned = leaves.filter((item) => activeLeave(item) && (month === 'all' || overlapsMonth(item, monthIndex(month), policy.leave_year)))
-  const peopleAway = new Set(sanctioned.map((item) => item.fno.toUpperCase())).size
-  const selectedMonth = month === 'all' ? 0 : monthIndex(month)
-  const totalAtEnd = new Set(active.filter((person) => {
-    const used = (person.balance_year === policy.leave_year ? person.base_el_used + person.base_cl_used : 0) + leaves.filter((item) => item.fno.toUpperCase() === person.fno.toUpperCase() && item.status === 'SANCTIONED').reduce((sum, item) => sum + item.el_days + item.cl_days, 0)
-    return used >= policy.el_quota + policy.cl_quota
-  }).map((person) => person.id)).size
-  const targetMet = new Set(active.filter((person) => {
-    const used = (person.balance_year === policy.leave_year ? person.base_pre_june_days : 0) + leaves.filter((item) => item.fno.toUpperCase() === person.fno.toUpperCase() && item.status === 'SANCTIONED').reduce((sum, item) => sum + daysThrough(item.start_date, item.end_date, policy.early_cutoff, policy.leave_year) * ((item.el_days + item.cl_days) / item.days), 0)
-    return used >= policy.pre_june_target
-  }).map((person) => person.id)).size
-  const rankList = Object.keys(policy.posted_strength)
-  const matrix = rankList.map((rank) => {
-    const people = active.filter((person) => person.rank === rank)
-    const away = new Set(sanctioned.filter((item) => item.rank === rank).map((item) => item.fno.toUpperCase())).size
-    const total = Math.max(people.length, policy.posted_strength[rank] ?? 0)
-    return { rank, total, away, present: Math.max(0, total - away), minimum: policy.minimum_present[rank] }
-  })
-  const yearRows = months.map((name, index) => {
-    const rows = leaves.filter((item) => item.status === 'SANCTIONED' && overlapsMonth(item, index, policy.leave_year))
-    const away = new Set(rows.map((item) => item.fno.toUpperCase())).size
-    const cutoffMonth = Number(policy.early_cutoff.slice(5, 7)) - 1
-    const cap = index < cutoffMonth ? policy.pre_june_seat_cap : index === cutoffMonth ? `${policy.pre_june_seat_cap} / ${policy.post_june_seat_cap}` : policy.post_june_seat_cap
-    const totalStrength = Math.max(active.length, Object.values(policy.posted_strength).reduce((sum, value) => sum + value, 0))
-    return { name, away, present: Math.max(0, totalStrength - away), cap }
-  })
-  const maxAway = Math.max(1, ...yearRows.map((row) => row.away))
-  const yearEndRisks = Math.max(0, active.length - totalAtEnd)
-  const displayPeriod = month === 'all' ? `Full year ${policy.leave_year}` : `${months[selectedMonth]} ${policy.leave_year}`
+function Overview({ profile, profiles, leaves, onReview, onExport }: { profile: Profile; profiles: Profile[]; leaves: Leave[]; onReview: () => void; onExport: () => void }) {
+  const activeCount = profiles.filter((person) => person.role === 'USER' && person.status === 'ACTIVE' && !person.deleted_at).length
+  const pending = leaves.filter((item) => item.status === 'PENDING').length
+  const approved = leaves.filter((item) => item.status === 'SANCTIONED').length
+  const rejected = leaves.filter((item) => item.status === 'REJECTED').length
+  const recent = leaves.slice(0, 10)
   return <div className="dashboard-view">
-    <SectionTitle eyebrow={`COMMAND OVERVIEW · ${displayPeriod.toUpperCase()}`} title={`Good day, ${profile.full_name.split(' ')[0]}`} description="Here’s the current Coy leave picture and the decisions waiting with the command team." right={<button className="button secondary" onClick={onExport}><Icon name="download" /> Export applications</button>} />
-    <div className="metrics-grid"><MetricCard label="Active strength" value={`${active.length} / ${Object.values(policy.posted_strength).reduce((sum, value) => sum + value, 0)}`} note="posted personnel accounts" icon="users" /><MetricCard label="Currently on leave" value={peopleAway} note={`${month === 'all' ? 'unique personnel · year view' : 'unique personnel · selected month'}`} icon="clock" accent="amber" /><MetricCard label="Awaiting decision" value={pending} note="pending applications" icon="inbox" accent="olive" /><MetricCard label="Year-end quota met" value={`${totalAtEnd} / ${active.length}`} note={`personnel with ${policy.el_quota + policy.cl_quota} days recorded`} icon="shield" /></div>
-    <div className="dashboard-grid">
-      <section className="panel matrix-panel"><div className="panel-heading"><div><div className="eyebrow">STRENGTH CHECK</div><h3>Rank-wise present strength</h3><p>Sanction guards compare against minimum present.</p></div><span className="pill neutral">MINIMUMS</span></div>
-        <div className="table-scroll"><table><thead><tr><th>Rank</th><th>Posted</th><th>On leave</th><th>Present</th><th>Minimum</th><th>Check</th></tr></thead><tbody>{matrix.map((row) => <tr key={row.rank}><td><b>{row.rank}</b></td><td>{row.total}</td><td>{row.away}</td><td className="strong-cell">{row.present}</td><td>{row.minimum}</td><td><span className={`status-pill ${row.present >= row.minimum ? 'good' : 'bad'}`}>{row.present >= row.minimum ? 'Within limit' : 'Below min'}</span></td></tr>)}</tbody></table></div>
-        <div className="strength-summary"><div className="strength-meta"><span>COY STRENGTH</span><b>{active.length} active</b></div><div className="strength-bar"><span style={{ width: `${Math.min(100, active.length / Object.values(policy.posted_strength).reduce((sum, value) => sum + value, 0) * 100)}%` }} /></div><small>Rank distribution updates from active user accounts.</small></div>
-      </section>
-      <section className="panel year-panel"><div className="panel-heading"><div><div className="eyebrow">QUOTA MILESTONES</div><h3>Year-end readiness</h3><p>Based on sanctioned balance-consuming leave.</p></div><span className="calendar-icon">{String(policy.leave_year).slice(-2)}</span></div>
-        <div className="milestone"><div className="milestone-copy"><div><b>Early-year target · {niceDate(policy.early_cutoff)}</b><small>{policy.pre_june_target} days recorded</small></div><strong>{targetMet}/{active.length}</strong></div><div className="progress-track"><span style={{ width: `${active.length ? targetMet / active.length * 100 : 0}%` }} /></div></div>
-        <div className="milestone"><div className="milestone-copy"><div><b>Year-end · 31 December</b><small>{policy.el_quota + policy.cl_quota} days recorded</small></div><strong>{totalAtEnd}/{active.length}</strong></div><div className="progress-track gold"><span style={{ width: `${active.length ? totalAtEnd / active.length * 100 : 0}%` }} /></div></div>
-        <div className="milestone-foot"><span className="risk-dot" /> Figures update from approved applications and balance corrections.</div>
-      </section>
-    </div>
-    <div className={`risk-callout ${yearEndRisks > 0 ? 'watch' : ''}`}><div className="risk-callout-icon"><Icon name="bell" /></div><div><b>Year-end risk watch</b><span>{yearEndRisks > 0 ? `${yearEndRisks} active personnel have not yet reached their full recorded leave quota. Review pending requests and planned leave windows.` : 'All active personnel have their full leave quota recorded.'}</span></div><strong>{yearEndRisks} <small>TO REVIEW</small></strong></div>
-    <section className="panel month-panel"><div className="panel-heading"><div><div className="eyebrow">LEAVE SEAT OUTLOOK</div><h3>12-month Coy matrix</h3><p>One person counts once per month, regardless of application count.</p></div><div className="legend"><span><i className="legend-dot olive" />Present</span><span><i className="legend-dot amber" />On leave</span></div></div>
-      <div className="month-grid">{yearRows.map((row) => <div className={`month-cell ${selectedMonth === months.indexOf(row.name) && month !== 'all' ? 'selected' : ''}`} key={row.name}><div className="month-cell-head"><span>{row.name.slice(0, 3)}</span><b>{row.away}</b></div><div className="month-track"><span style={{ width: `${Math.max(5, row.away / maxAway * 100)}%` }} /></div><div className="month-cell-foot"><span>{row.present} present</span><span>cap {row.cap}</span></div></div>)}</div>
+    <SectionTitle eyebrow="ADMIN HOME" title={`Hello, ${profile.full_name.split(' ')[0]}`} description="Review leave applications and personnel records from one place." right={<><button className="button secondary" onClick={onExport}><Icon name="download" /> Export all</button><button className="button primary" onClick={onReview}>View applications</button></>} />
+    <div className="metrics-grid"><MetricCard label="Waiting for review" value={pending} note="applications needing a decision" icon="inbox" accent="olive" /><MetricCard label="Approved" value={approved} note="all recorded applications" icon="shield" /><MetricCard label="Not approved" value={rejected} note="all recorded applications" icon="file" accent="amber" /><MetricCard label="Active personnel" value={activeCount} note="current personnel records" icon="users" /></div>
+    <section className="panel simple-applications"><div className="panel-heading"><div><div className="eyebrow">LATEST ACTIVITY</div><h3>Recent applications</h3><p>Dates are shown as submitted. All application years are included.</p></div><button className="button secondary" onClick={onReview}>See all applications</button></div>
+      {recent.length ? <div className="admin-recent-list">{recent.map((item) => <article className="admin-recent-row" key={item.id}><div><b>{item.full_name}</b><small>{item.rank} · F/No {item.fno}</small></div><div><b>{leaveLabel(item.leave_type)}</b><small>{niceDate(item.start_date)} – {niceDate(item.end_date)}</small></div><small>Submitted {new Date(item.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</small><span className={`status-pill ${item.status.toLowerCase()}`}>{item.status}</span></article>)}</div> : <div className="empty-state"><div className="empty-icon"><Icon name="inbox" /></div><h3>No applications yet</h3><p>New personnel applications will appear here.</p></div>}
     </section>
   </div>
 }
@@ -646,9 +579,9 @@ function UserReply({ requestId, onChanged }: { requestId: string; onChanged: () 
   return <form className="reply-form" onSubmit={send}><textarea rows={2} maxLength={2000} required placeholder="Add a reply to the command team" value={message} onChange={(event) => setMessage(event.target.value)} /><ErrorText>{error}</ErrorText><button className="button secondary" disabled={busy || !message.trim()}>{busy ? 'Sending…' : 'Send reply'}</button></form>
 }
 
-function SanctionDesk({ leaves, profiles, month, policy, statusFilter, setStatusFilter, notify, onChanged }: { leaves: Leave[]; profiles: Profile[]; month: string; policy: LeavePolicy; statusFilter: string; setStatusFilter: (value: string) => void; notify: (message: string) => void; onChanged: () => Promise<void> }) {
+function SanctionDesk({ leaves, statusFilter, setStatusFilter, notify, onChanged }: { leaves: Leave[]; statusFilter: string; setStatusFilter: (value: string) => void; notify: (message: string) => void; onChanged: () => Promise<void> }) {
   const [override, setOverride] = useState(false); const [remarks, setRemarks] = useState<Record<string, string>>({}); const [working, setWorking] = useState(''); const [error, setError] = useState('')
-  const filtered = leaves.filter((item) => (statusFilter === 'ALL' || item.status === statusFilter) && (month === 'all' || overlapsMonth(item, monthIndex(month), policy.leave_year)))
+  const filtered = leaves.filter((item) => statusFilter === 'ALL' || item.status === statusFilter)
   const decide = async (item: Leave, status: 'SANCTIONED' | 'REJECTED') => {
     setError('')
     if (status === 'SANCTIONED' && override && !window.confirm('Use OC Emergency Override? The override use will be written to the audit log.')) return
@@ -658,14 +591,13 @@ function SanctionDesk({ leaves, profiles, month, policy, statusFilter, setStatus
     else { notify(`Application ${status.toLowerCase()}.`); setRemarks({ ...remarks, [item.id]: '' }); await onChanged() }
     setWorking('')
   }
-  const active = profiles.filter((item) => item.status === 'ACTIVE' && !item.deleted_at)
-  return <><SectionTitle eyebrow="OC DECISION WORKSPACE" title="Sanction desk" description="Review applications with the current period’s seat cap and rank minimums in view." right={<div className="select-inline"><span>STATUS</span><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="PENDING">Pending</option><option value="SANCTIONED">Sanctioned</option><option value="REJECTED">Rejected</option><option value="ALL">All statuses</option></select></div>} />
+  return <><SectionTitle eyebrow="LEAVE MANAGEMENT" title="Applications" description="Review, approve or reject applications. The list includes all recorded dates." right={<div className="select-inline"><span>STATUS</span><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="ALL">All applications</option><option value="PENDING">Waiting for review</option><option value="SANCTIONED">Approved</option><option value="REJECTED">Not approved</option></select></div>} />
     <div className="guardrail-bar"><div><span className="guardrail-dot" /><b>Sanction guardrails active</b><span>Seat and rank checks run again in the database when you sanction.</span></div><label className="override-toggle"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /><span>OC emergency override</span></label></div>
-    <div className="rank-guard-grid">{Object.keys(policy.posted_strength).map((rank) => { const total = active.filter((person) => person.rank === rank).length; const away = new Set(leaves.filter((item) => item.rank === rank && item.status === 'SANCTIONED' && (month === 'all' || overlapsMonth(item, monthIndex(month), policy.leave_year))).map((item) => item.fno.toUpperCase())).size; return <div key={rank}><span>{rank}</span><b>{Math.max(0, total - away)} <small>present</small></b><em>min {policy.minimum_present[rank]}</em></div> })}</div>
     <ErrorText>{error}</ErrorText><div className="sanction-list">{filtered.length ? filtered.map((item) => <article className="panel sanction-card" key={item.id}><div className="sanction-card-top"><div className="applicant"><div className="avatar pale">{item.full_name.slice(0, 1)}</div><div><b>{item.full_name}</b><span>{item.rank} · F/No {item.fno} · {item.platoon || 'Platoon not set'}</span></div></div><span className={`status-pill ${item.status.toLowerCase()}`}>{item.status}</span></div>
       <div className="sanction-summary"><div><span>LEAVE TYPE</span><b>{leaveLabel(item.leave_type)}</b></div><div><span>PERIOD</span><b>{niceDate(item.start_date)} – {niceDate(item.end_date)}</b></div><div><span>DURATION</span><b>{item.days} days</b></div></div>
-      {item.govt_ticket && <div className="ticket-panel"><b>Govt ticket · {item.ticket_mode === 'RAIL' ? 'Rail' : item.ticket_mode}</b><span>{item.ticket_from} → {item.ticket_to}</span></div>}{item.reason && <p className="reason-box">{item.reason}</p>}
-      {item.status === 'PENDING' && <><label className="remarks-label">OC remarks (optional)<textarea rows={2} maxLength={1000} value={remarks[item.id] ?? ''} onChange={(e) => setRemarks({ ...remarks, [item.id]: e.target.value })} placeholder="Add remarks for the personnel record" /></label><div className="sanction-actions"><button className="button danger-light" disabled={working === item.id} onClick={() => void decide(item, 'REJECTED')}>Reject</button><button className="button primary" disabled={working === item.id} onClick={() => void decide(item, 'SANCTIONED')}>{working === item.id ? 'Processing…' : 'Sanction leave'}<Icon name="arrow" /></button></div></>}</article>) : <div className="empty-state"><div className="empty-icon"><Icon name="inbox" /></div><h3>No applications in this view</h3><p>Try another month or status.</p></div>}</div>
+      <div className="application-meta-grid"><div><span>CONTACT NUMBER</span><b>{item.contact || 'Not provided'}</b></div><div><span>SUBMITTED</span><b>{new Date(item.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b></div><div><span>GOVERNMENT TICKET</span><b>{item.govt_ticket ? `Rail · ${item.ticket_from} → ${item.ticket_to}` : 'Not requested'}</b></div></div>
+      {item.reason && <p className="reason-box"><b>Reason:</b> {item.reason}</p>}{item.remarks && <div className="admin-note"><b>Command message:</b> {item.remarks}</div>}
+      {item.status === 'PENDING' && <><label className="remarks-label">OC remarks (optional)<textarea rows={2} maxLength={1000} value={remarks[item.id] ?? ''} onChange={(e) => setRemarks({ ...remarks, [item.id]: e.target.value })} placeholder="Add remarks for the personnel record" /></label><div className="sanction-actions"><button className="button danger-light" disabled={working === item.id} onClick={() => void decide(item, 'REJECTED')}>Reject</button><button className="button primary" disabled={working === item.id} onClick={() => void decide(item, 'SANCTIONED')}>{working === item.id ? 'Processing…' : 'Approve leave'}<Icon name="arrow" /></button></div></>}</article>) : <div className="empty-state"><div className="empty-icon"><Icon name="inbox" /></div><h3>No applications in this view</h3><p>Choose a different status filter.</p></div>}</div>
   </>
 }
 

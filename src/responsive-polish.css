@@ -326,6 +326,11 @@ textarea {
     min-width: 0;
   }
 
+  .topbar-actions {
+    flex-direction: row;
+    align-items: center;
+  }
+
   .topbar .eyebrow {
     font-size: 9px;
   }
@@ -380,6 +385,92 @@ textarea {
   .section-title p {
     font-size: 13px;
     line-height: 1.55;
+  }
+
+  .simple-applications .panel-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+  }
+
+  .simple-applications .panel-heading .button {
+    width: 100%;
+  }
+
+  .admin-recent-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 9px 12px;
+    padding: 14px 16px;
+  }
+
+  .admin-recent-row > div:nth-child(2),
+  .admin-recent-row > small {
+    grid-column: 1;
+  }
+
+  .admin-recent-row > .status-pill {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .admin-recent-row > div b {
+    font-size: 13px;
+  }
+
+  .admin-recent-row small {
+    font-size: 12px;
+  }
+
+  .sanction-card {
+    padding: 15px;
+  }
+
+  .sanction-card-top .applicant > div:last-child b {
+    font-size: 13px;
+  }
+
+  .sanction-card-top .applicant > div:last-child span {
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .sanction-summary div span {
+    font-size: 10px;
+  }
+
+  .sanction-summary div b {
+    font-size: 12px;
+  }
+
+  .application-meta-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+  }
+
+  .application-meta-grid span {
+    font-size: 10px;
+  }
+
+  .application-meta-grid b {
+    font-size: 13px;
+  }
+
+  .guardrail-bar,
+  .guardrail-bar > div {
+    align-items: flex-start;
+  }
+
+  .guardrail-bar > div {
+    flex-wrap: wrap;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .override-toggle {
+    min-height: 42px;
+    font-size: 12px;
   }
 
   .sidebar {

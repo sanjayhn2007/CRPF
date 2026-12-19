@@ -89,6 +89,18 @@ async function requireAdmin(req: Request) {
   return actor
 }
 
+async function loadAllApplications() {
+  const rows: Record<string, unknown>[] = []
+  const pageSize = 1000
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await admin.from('leave_applications').select('*')
+      .order('created_at', { ascending: false }).order('id', { ascending: true }).range(offset, offset + pageSize - 1)
+    if (error) throw new Error(`Could not load leave applications: ${error.message}`)
+    rows.push(...(data ?? []))
+    if ((data?.length ?? 0) < pageSize) return rows
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return response({ error: 'POST required' }, 405)
@@ -175,6 +187,35 @@ Deno.serve(async (req: Request) => {
     if (op === 'complete_google_profile') return response({ error: 'Personnel accounts are disabled. Submit a leave application without signing in.' }, 410)
 
     const actor = await requireAdmin(req)
+
+    if (op === 'admin_data') {
+      const [policyRes, leaves, requestsRes, profilesRes, auditRes] = await Promise.all([
+        admin.from('leave_policy').select('*').eq('id', true).single(),
+        loadAllApplications(),
+        admin.from('requests').select('*').order('created_at', { ascending: false }).limit(1000),
+        admin.from('profiles').select('*').order('rank').order('fno').limit(1000),
+        admin.from('audit_log').select('*').order('at', { ascending: false }).limit(1000),
+      ])
+      const failed = [
+        policyRes.error && `leave policy: ${policyRes.error.message}`,
+        requestsRes.error && `support requests: ${requestsRes.error.message}`,
+        profilesRes.error && `personnel records: ${profilesRes.error.message}`,
+        auditRes.error && `audit history: ${auditRes.error.message}`,
+      ].filter(Boolean)
+      if (failed.length) throw new Error(`Could not load ${failed.join('; ')}`)
+      const profileById = new Map((profilesRes.data ?? []).map((item) => [item.id, item]))
+      const requests = (requestsRes.data ?? []).map((item) => ({
+        ...item,
+        profile: item.profile_id ? ((profileById.get(item.profile_id) as { fno: string; full_name: string; rank: string } | undefined) ?? null) : null,
+      }))
+      return response({
+        policy: policyRes.data,
+        leaves,
+        requests,
+        profiles: profilesRes.data ?? [],
+        audit: auditRes.data ?? [],
+      })
+    }
 
     if (op === 'create_user') {
       const user = await createPersonnel(body.user, actor, Boolean(body.force_capacity))
