@@ -102,8 +102,24 @@ Deno.serve(async (req: Request) => {
       return response({ policy: data })
     }
 
+    if (op === 'guest_leave_status') {
+      const applicationId = String(body.application_id ?? '')
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(applicationId)) {
+        return response({ error: 'Application reference is invalid.' }, 400)
+      }
+      const { data, error } = await admin.from('leave_applications')
+        .select('id,status,remarks,start_date,end_date,leave_type')
+        .eq('id', applicationId).is('profile_id', null).maybeSingle()
+      if (error) throw error
+      if (!data) return response({ error: 'Application not found. Check the reference on this device.' }, 404)
+      return response({ application: data })
+    }
+
     if (op === 'submit_guest_leave') {
       const input = body.application ?? {}
+      if (Boolean(input.govt_ticket) && input.ticket_mode !== 'RAIL') {
+        return response({ error: 'Government ticket transport is limited to Rail.' }, 400)
+      }
       const { data: applicationId, error } = await admin.rpc('submit_guest_leave', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,

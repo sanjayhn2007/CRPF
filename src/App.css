@@ -141,6 +141,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .public-privacy .icon { color: #2a8058; }
 .submission-success { padding: 36px 10px 24px; text-align: center; }
 .submission-success .success-mark { width: 50px; height: 50px; margin: auto; display: grid; place-items: center; border-radius: 50%; background: #e9f5e9; color: #1d7548; font-size: 26px; font-weight: 800; }
+.submission-success .success-mark.rejected { background: #fff0ed; color: #ad3828; }
+.public-status-dates { margin: 12px auto; }
+.public-decision-note { display: grid; gap: 6px; width: min(100%, 520px); margin: 16px auto; padding: 14px 16px; border: 1px solid #dfe8df; border-radius: 9px; background: #f7faf6; color: #435348; text-align: left; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.public-decision-note b { color: #185e42; }
 .submission-success h2 { margin: 15px 0 6px; font: 800 23px Manrope,sans-serif; }
 .submission-success p { color: #6d7c71; font-size: 12px; line-height: 1.6; }
 .submission-success > strong { display: inline-block; padding: 10px 14px; border: 1px dashed #98b3a0; border-radius: 7px; color: #175b40; font: 700 13px ui-monospace,monospace; overflow-wrap: anywhere; }
