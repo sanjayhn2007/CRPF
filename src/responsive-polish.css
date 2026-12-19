@@ -260,6 +260,41 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.auth-rule {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: clamp(8px, 1.3vw, 16px);
+}
+
+.auth-rule span {
+  min-width: 0;
+  white-space: nowrap;
+  font-size: clamp(12px, 1.05vw, 16px);
+  letter-spacing: -.35px;
+}
+
+.auth-rule small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: clamp(7px, .56vw, 9px);
+  letter-spacing: .045em;
+}
+
+.auth-card .input-icon span {
+  top: 50%;
+  left: 13px;
+  width: 31px;
+  padding-right: 7px;
+  border-right: 1px solid #dfe6e8;
+  transform: translateY(-50%);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.auth-card .input-icon input {
+  padding-left: 55px;
+}
+
 @media (max-width: 880px) {
   .page-pad {
     width: 100%;

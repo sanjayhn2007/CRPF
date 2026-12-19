@@ -406,7 +406,7 @@ function LoginScreen({ portal, onSignedIn, authNotice = '' }: { portal: 'user' |
   }
   return <div className="auth-screen">
     <div className="auth-aside"><div className="auth-aside-inner"><CrpfLogo className="inverse" /><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1>Leave services,<br /><em>with clarity and care.</em></h1><p>A secure digital service for personnel to submit leave applications and for command staff to review them.</p>
-      <div className="auth-rule"><span>PERSONNEL</span><span>COMMAND</span><span>CRPF</span><small>SELF SERVICE</small><small>REVIEW</small><small>LEAVE PORTAL</small></div><div className="auth-deco">CRPF</div></div></div>
+      <div className="auth-rule"><span>PERSONNEL</span><span>COMMAND</span><span>CRPF</span><small>SELF SERVICE</small><small>REVIEW</small><small>LEAVE PORTAL</small></div></div></div>
     <div className="auth-main"><div className="auth-card">
       <div className="brand-mobile"><CrpfLogo /><strong>CRPF · COY LEAVE</strong></div>
       {authNotice && <div className="alert alert-error" role="alert">{authNotice}</div>}{notice && <div className="alert alert-success" role="status">{notice}</div>}
