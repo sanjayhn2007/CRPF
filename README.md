@@ -21,7 +21,7 @@ Useful scripts:
 
 The connected project already has the `leave_policy`, `profiles`, `leave_applications`, `requests`, and `audit_log` tables, RLS policies, database RPCs, indexes, and the `coy-portal` Edge Function deployed. The policy row is the source for the active leave year, quotas, rank strengths, minimum-present counts, and seat caps. The portal does not include seeded demo users or leave applications.
 
-For a fresh project, apply the migration files in `supabase/migrations` in timestamp order. Deploy `supabase/functions/coy-portal/index.ts` as `coy-portal` with JWT gateway verification disabled. The handler validates signed-in users itself; unauthenticated access is used only for login and pre-login account requests. Edge Functions read the project publishable and secret keys from Supabase’s server environment. Keep the secret key on the backend. After applying the latest migration, update the single `leave_policy` row in Supabase when rolling to another leave year; the portal reads its year and quotas from that row.
+For a fresh project, apply the migration files in `supabase/migrations` in timestamp order. Deploy `supabase/functions/coy-portal/index.ts` as `coy-portal` with JWT gateway verification disabled. The handler validates signed-in users itself; unauthenticated access is used only for login and pre-login account requests. Edge Functions read the project publishable and secret keys from Supabase’s server environment. Keep the secret key on the backend. New empty projects start with the current calendar year; existing policy is preserved. When rolling to another leave year, update the single `leave_policy` row in Supabase; the portal reads its year and quotas from that row.
 
 ## Approve an administrator in Supabase
 
