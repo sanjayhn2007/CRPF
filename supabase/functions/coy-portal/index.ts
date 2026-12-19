@@ -131,6 +131,42 @@ Deno.serve(async (req: Request) => {
       return response({ session: data.session, profile: activeProfile })
     }
 
+    if (op === 'complete_google_profile') {
+      const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '')
+      if (!token) return response({ error: 'Sign in with Google to continue.' }, 401)
+      const { data: authData, error: authError } = await admin.auth.getUser(token)
+      const user = authData.user
+      const providers = (user?.app_metadata?.providers ?? []) as string[]
+      if (authError || !user || (user.app_metadata?.provider !== 'google' && !providers.includes('google')) || !user.email_confirmed_at) {
+        return response({ error: 'A confirmed Google account is required.' }, 403)
+      }
+      const { data: existingProfile, error: lookupError } = await admin.from('profiles').select('*').eq('id', user.id).maybeSingle()
+      if (lookupError) throw lookupError
+      if (existingProfile) {
+        if (existingProfile.role !== 'USER') return response({ error: 'This account is not eligible for user registration.' }, 403)
+        return response({ profile: existingProfile })
+      }
+      const details = body.profile ?? {}
+      const fno = cleanFno(details.fno)
+      const rank = String(details.rank ?? '').toUpperCase()
+      const fullName = String(details.full_name ?? '').trim()
+      const platoon = String(details.platoon ?? '').trim()
+      if (!/^[A-Z0-9/-]{1,24}$/.test(fno) || !ranks.has(rank) || fullName.length < 2 || fullName.length > 120 || platoon.length > 40) {
+        return response({ error: 'Enter a valid Force Number, rank, and full name.' }, 400)
+      }
+      const { data: duplicate } = await admin.from('profiles').select('id').eq('fno', fno).maybeSingle()
+      if (duplicate) return response({ error: 'That Force Number already has an account. Contact the administrator.' }, 409)
+      const { data: created, error: createError } = await admin.from('profiles').insert({
+        id: user.id, fno, email: user.email, rank, full_name: fullName, platoon, role: 'USER', status: 'ACTIVE', force_change_password: false,
+      }).select('*').single()
+      if (createError) {
+        if (createError.code === '23505') return response({ error: 'That Force Number already has an account. Contact the administrator.' }, 409)
+        throw createError
+      }
+      await log({ id: user.id, fno, role: 'USER', status: 'ACTIVE' }, 'GOOGLE_USER_REGISTERED', fno, null, { rank, full_name: fullName })
+      return response({ profile: created })
+    }
+
     if (op === 'bootstrap_admin') {
       const supplied = req.headers.get('x-bootstrap-token')
       if (!supplied) return response({ error: 'First-admin bootstrap token is required.' }, 403)

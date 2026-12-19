@@ -85,6 +85,8 @@ function App() {
   const isAdminRoute = window.location.pathname.replace(/\/+$/, '') === '/admin/login'
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
+  const [needsGoogleProfile, setNeedsGoogleProfile] = useState(false)
+  const [authNotice, setAuthNotice] = useState('')
   const [booting, setBooting] = useState(Boolean(supabase))
   const [tab, setTab] = useState<Tab>('overview')
   const [month, setMonth] = useState('2027-01')
@@ -108,9 +110,33 @@ function App() {
   }, [])
 
   const loadProfile = useCallback(async (nextSession: Session | null) => {
-    if (!supabase || !nextSession) { setProfile(null); return }
+    if (!supabase || !nextSession) { setProfile(null); setNeedsGoogleProfile(false); return }
     const { data, error } = await supabase.from('profiles').select('*').eq('id', nextSession.user.id).maybeSingle()
-    if (error || !data) { setProfile(null); return }
+    if (error) { setProfile(null); setNeedsGoogleProfile(false); return }
+    if (!data) {
+      setProfile(null)
+      const isGoogle = nextSession.user.app_metadata?.provider === 'google' || (nextSession.user.app_metadata?.providers ?? []).includes('google')
+      const intendedPortal = sessionStorage.getItem('crpf_google_portal')
+      if (isAdminRoute || intendedPortal === 'admin') {
+        setAuthNotice('This Google account is not provisioned as an administrator. Ask an administrator to provision it.')
+        sessionStorage.removeItem('crpf_google_portal')
+        setNeedsGoogleProfile(false)
+        await supabase.auth.signOut()
+      } else if (isGoogle && nextSession.user.email_confirmed_at) {
+        setNeedsGoogleProfile(true)
+      }
+      return
+    }
+    setNeedsGoogleProfile(false)
+    setAuthNotice('')
+    const intendedPortal = sessionStorage.getItem('crpf_google_portal')
+    sessionStorage.removeItem('crpf_google_portal')
+    if (intendedPortal === 'admin' && data.role !== 'ADMIN') {
+      setProfile(null)
+      setAuthNotice('This Google account is not provisioned as an administrator. Ask an administrator to provision it.')
+      await supabase.auth.signOut()
+      return
+    }
     if (data.role === 'ADMIN' && !isAdminRoute) window.history.replaceState(null, '', '/admin/login')
     if (data.role !== 'ADMIN' && isAdminRoute) {
       setProfile(null)
@@ -135,7 +161,7 @@ function App() {
     const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => {
       lastAction.current = Date.now()
       setSession(next)
-      if (!next) { setProfile(null); setTab('overview') }
+      if (!next) { setProfile(null); setNeedsGoogleProfile(false); setTab('overview') }
       else window.setTimeout(() => void loadProfile(next), 0)
     })
     return () => listener.subscription.unsubscribe()
@@ -206,9 +232,15 @@ function App() {
     await loadProfile(next)
   }
 
+  const onGoogleProfileComplete = async (nextProfile: Profile) => {
+    setProfile(nextProfile)
+    setNeedsGoogleProfile(false)
+  }
+
   if (booting) return <div className="full-loader"><span className="loader" /> Loading your secure portal…</div>
   if (!isSupabaseConfigured || !supabase) return <SetupScreen />
-  if (!session || !profile) return <LoginScreen portal={isAdminRoute ? 'admin' : 'user'} onSignedIn={onSignedIn} />
+  if (session && needsGoogleProfile && !isAdminRoute) return <GoogleProfileCompletion session={session} onComplete={onGoogleProfileComplete} />
+  if (!session || !profile) return <LoginScreen portal={isAdminRoute ? 'admin' : 'user'} onSignedIn={onSignedIn} authNotice={authNotice} />
   if (profile.status === 'LOCKED') return <LockedScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
   if (profile.status === 'PENDING') return <AwaitingApprovalScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
   if (!policy) return <div className="full-loader"><span className="loader" /> Loading Coy policy…</div>
@@ -279,11 +311,17 @@ function SetupScreen() {
   return <div className="auth-screen"><div className="auth-card"><div className="brand-mark large">CR</div><div className="eyebrow">COY LEAVE · 2027</div><h1>Portal setup required</h1><p>Set the Supabase project URL and publishable key in <code>.env.local</code>, then restart Vite.</p><pre>VITE_SUPABASE_URL=https://your-project.supabase.co<br />VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_…</pre></div></div>
 }
 
-function LoginScreen({ portal, onSignedIn }: { portal: 'user' | 'admin'; onSignedIn: (session: Session) => Promise<void> }) {
+function LoginScreen({ portal, onSignedIn, authNotice = '' }: { portal: 'user' | 'admin'; onSignedIn: (session: Session) => Promise<void>; authNotice?: string }) {
   const [fno, setFno] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<'signup' | 'login'>(portal === 'admin' || window.location.search.includes('mode=login') ? 'login' : 'signup')
   const [signup, setSignup] = useState({ full_name: '', fno: '', rank: 'CT', platoon: '', email: '', password: '' })
   const [notice, setNotice] = useState('')
+  const signInWithGoogle = async () => {
+    setBusy(true); setError(''); setNotice('')
+    sessionStorage.setItem('crpf_google_portal', portal)
+    const { error: oauthError } = await supabase!.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${window.location.origin}/` } })
+    if (oauthError) { sessionStorage.removeItem('crpf_google_portal'); setError(oauthError.message); setBusy(false) }
+  }
   const signIn = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError('')
     const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'login', fno, password, audience: portal } })
@@ -316,22 +354,39 @@ function LoginScreen({ portal, onSignedIn }: { portal: 'user' | 'admin'; onSigne
       <div className="auth-rule"><span>USER</span><span>ADMIN</span><span>2027</span><small>PERSONNEL</small><small>COMMAND</small><small>LEAVE YEAR</small></div><div className="auth-deco">2027</div></div></div>
     <div className="auth-main"><div className="auth-card">
       <div className="brand-mobile"><div className="brand-mark">CR</div><strong>COY LEAVE · 2027</strong></div>
-      {notice && <div className="alert alert-success" role="status">{notice}</div>}
+      {authNotice && <div className="alert alert-error" role="alert">{authNotice}</div>}{notice && <div className="alert alert-success" role="status">{notice}</div>}
       {portal === 'user' && mode === 'signup' ? <><div className="eyebrow">PERSONNEL REGISTRATION</div><h2>Create your account</h2><p className="auth-copy">Sign up with your details, confirm your email, then sign in.</p><form className="form-stack" onSubmit={submitSignup}>
         <label>Full name<input required maxLength={120} value={signup.full_name} onChange={(e) => setSignup({ ...signup, full_name: e.target.value })} /></label>
         <div className="form-row"><label>Force Number<input required maxLength={24} value={signup.fno} onChange={(e) => setSignup({ ...signup, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={signup.rank} onChange={(e) => setSignup({ ...signup, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label></div>
         <label>Platoon<input maxLength={40} value={signup.platoon} onChange={(e) => setSignup({ ...signup, platoon: e.target.value })} /></label><label>Email address<input required type="email" autoComplete="email" value={signup.email} onChange={(e) => setSignup({ ...signup, email: e.target.value })} /></label>
-        <label>Password<input required minLength={12} type="password" autoComplete="new-password" value={signup.password} onChange={(e) => setSignup({ ...signup, password: e.target.value })} /><small>At least 12 characters.</small></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Creating account…' : 'Sign up'}<Icon name="arrow" /></button></form>
+        <label>Password<input required minLength={12} type="password" autoComplete="new-password" value={signup.password} onChange={(e) => setSignup({ ...signup, password: e.target.value })} /><small>At least 12 characters.</small></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Creating account…' : 'Sign up'}<Icon name="arrow" /></button><div className="auth-divider">or</div><button type="button" className="button secondary full" disabled={busy} onClick={() => void signInWithGoogle()}>Continue with Google</button></form>
         <div className="auth-links"><button className="text-button" onClick={() => { setMode('login'); setError(''); setNotice('') }}>Already have an account? Sign in</button></div>
       </> : <><div className="eyebrow">{portal === 'admin' ? 'ADMINISTRATOR ACCESS' : 'SECURE ACCESS'}</div><h2>{portal === 'admin' ? 'Admin sign in' : 'Welcome back'}</h2><p className="auth-copy">Sign in with your Force Number and password.</p><form onSubmit={signIn} className="form-stack">
         <label>Force Number<div className="input-icon"><span>F/No</span><input required autoFocus autoComplete="username" value={fno} onChange={(e) => setFno(e.target.value.toUpperCase())} placeholder="Enter your F/No" /></div></label>
         <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" /></label>
-        <ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<Icon name="arrow" /></button></form>
+        <ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<Icon name="arrow" /></button><div className="auth-divider">or</div><button type="button" className="button secondary full" disabled={busy} onClick={() => void signInWithGoogle()}>Continue with Google</button></form>
         {portal === 'user' && <div className="auth-links"><button className="text-button" onClick={() => { setMode('signup'); setError(''); setNotice('') }}>Create a user account</button></div>}
       </>}
       <div className="auth-privacy"><Icon name="shield" /> Your access and administrative actions are logged securely.</div>
     </div></div>
   </div>
+}
+
+function GoogleProfileCompletion({ session, onComplete }: { session: Session; onComplete: (profile: Profile) => void }) {
+  const [form, setForm] = useState({ full_name: String(session.user.user_metadata?.full_name ?? session.user.user_metadata?.name ?? ''), fno: '', rank: 'CT', platoon: '' })
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (event: FormEvent) => {
+    event.preventDefault(); setBusy(true); setError('')
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'complete_google_profile', profile: { ...form, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim() } } })
+    if (invokeError || data?.error || !data?.profile) { setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not finish your profile.')); setBusy(false); return }
+    onComplete(data.profile as Profile); setBusy(false)
+  }
+  return <div className="auth-screen"><div className="auth-card centered"><div className="brand-mark large">CR</div><div className="eyebrow">PERSONNEL REGISTRATION</div><h1>Complete your profile</h1><p className="auth-copy">Signed in as {session.user.email}. Add your service details to continue.</p><form className="form-stack" onSubmit={submit}>
+    <label>Full name<input required maxLength={120} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label>
+    <div className="form-row"><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label></div>
+    <label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Saving profile…' : 'Continue'}</button>
+  </form><button className="text-button full" onClick={() => void supabase!.auth.signOut()}>Sign out</button></div></div>
 }
 
 function LockedScreen({ fno, onLogout }: { fno: string; onLogout: () => void }) {
