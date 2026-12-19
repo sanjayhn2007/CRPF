@@ -25,6 +25,15 @@ function cleanFno(value: unknown) {
   return String(value ?? '').trim().toUpperCase()
 }
 
+function errorMessage(error: unknown) {
+  if (error instanceof Error && error.message) return error.message
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = String((error as { message?: unknown }).message ?? '')
+    if (message) return message
+  }
+  return 'Request failed'
+}
+
 
 async function getActor(req: Request): Promise<Actor | null> {
   const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '')
@@ -206,7 +215,7 @@ Deno.serve(async (req: Request) => {
     }
     return response({ error: 'Unknown operation' }, 400)
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Request failed'
+    const message = errorMessage(error)
     if (message === 'ADMIN_REQUIRED') return response({ error: 'Administrator access required.' }, 403)
     const capacity = message.match(/^RANK_CAPACITY:(.+?):(\d+):(\d+)$/)
     if (capacity) return response({ error: 'Rank strength limit reached.', capacity: { rank: capacity[1], current: Number(capacity[2]), posted: Number(capacity[3]) } }, 409)

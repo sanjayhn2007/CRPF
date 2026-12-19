@@ -4,6 +4,22 @@ alter table public.profiles drop constraint if exists profiles_id_fkey;
 alter table public.leave_applications alter column profile_id drop not null;
 drop trigger if exists on_auth_personnel_signup on auth.users;
 
+-- Legacy user Auth identities must not read or mutate personnel records through the Data API.
+drop policy if exists policy_read_authenticated on public.leave_policy;
+create policy policy_read_admin on public.leave_policy for select to authenticated using (public.is_admin());
+drop policy if exists profiles_self_or_admin_read on public.profiles;
+create policy profiles_admin_read on public.profiles for select to authenticated using (public.is_admin());
+drop policy if exists applications_self_or_admin_read on public.leave_applications;
+create policy applications_admin_read on public.leave_applications for select to authenticated using (public.is_admin());
+drop policy if exists requests_self_or_admin_read on public.requests;
+create policy requests_admin_read on public.requests for select to authenticated using (public.is_admin());
+drop policy if exists requests_user_insert on public.requests;
+revoke insert on public.requests from authenticated;
+revoke all on function public.submit_leave(text,date,date,boolean,text,text,text,text,text),
+  public.cancel_my_leave(uuid), public.reply_my_request(uuid,text)
+  from public, anon, authenticated;
+comment on table public.leave_policy is 'Operational leave quotas, staffing and seat caps for the configured active leave year.';
+
 alter table public.leave_applications
   drop constraint if exists no_overlapping_guest_leave;
 alter table public.leave_applications
