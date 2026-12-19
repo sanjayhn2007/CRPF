@@ -209,14 +209,16 @@ function App() {
       profile.role === 'ADMIN' ? supabase.from('audit_log').select('*').order('at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
       supabase.from('leave_policy').select('*').eq('id', true).single(),
     ])
-    if (leaveRes.error || requestRes.error || profilesRes.error || auditRes.error || policyRes.error) {
-      setLoadError('Could not load portal data. Check the database migration and account access.')
-    } else {
-      setLeaves((leaveRes.data ?? []) as Leave[])
-      setRequests((requestRes.data ?? []) as RequestRow[])
-      setProfiles((profilesRes.data ?? []) as Profile[])
-      setAudit((auditRes.data ?? []) as Record<string, unknown>[])
-      setPolicy(policyRes.data as LeavePolicy)
+    if (!leaveRes.error) setLeaves((leaveRes.data ?? []) as Leave[])
+    if (!requestRes.error) setRequests((requestRes.data ?? []) as RequestRow[])
+    if (!profilesRes.error) setProfiles((profilesRes.data ?? []) as Profile[])
+    if (!auditRes.error) setAudit((auditRes.data ?? []) as Record<string, unknown>[])
+    if (!policyRes.error && policyRes.data) setPolicy(policyRes.data as LeavePolicy)
+    const failedQueries = [leaveRes.error, requestRes.error, profilesRes.error, auditRes.error].filter(Boolean).length
+    if (policyRes.error || !policyRes.data) {
+      setLoadError('Coy policy could not be loaded. Retry, or sign out and sign in again. If the problem continues, ask an administrator to check database access.')
+    } else if (failedQueries > 0) {
+      setLoadError('Some portal information could not be loaded. Refresh to try again.')
     }
     setLoading(false)
   }, [session, profile])
@@ -243,7 +245,7 @@ function App() {
   if (!session || !profile) return <LoginScreen portal={isAdminRoute ? 'admin' : 'user'} onSignedIn={onSignedIn} authNotice={authNotice} />
   if (profile.status === 'LOCKED') return <LockedScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
   if (profile.status === 'PENDING') return <AwaitingApprovalScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
-  if (!policy) return <div className="full-loader"><span className="loader" /> Loading Coy policy…</div>
+  if (!policy) return <PolicyLoadError busy={loading} onRetry={() => void refreshData()} onLogout={() => void supabase.auth.signOut()} />
 
   const isAdmin = profile.role === 'ADMIN'
   const openRequests = requests.filter((item) => item.status === 'OPEN').length
@@ -305,6 +307,10 @@ function App() {
       </div></div>}
     </div>
   )
+}
+
+function PolicyLoadError({ busy, onRetry, onLogout }: { busy: boolean; onRetry: () => void; onLogout: () => void }) {
+  return <div className="auth-screen"><div className="auth-card centered"><div className="lock-mark"><Icon name="file" /></div><div className="eyebrow">PORTAL DATA UNAVAILABLE</div><h1>Could not load Coy policy</h1><p>The portal is signed in, but the leave policy could not be read. Retry the database request, or sign out and try again.</p><button className="button primary full" disabled={busy} onClick={onRetry}>{busy ? 'Retrying…' : 'Retry'}</button><button className="text-button full" onClick={onLogout}>Sign out</button></div></div>
 }
 
 function SetupScreen() {
