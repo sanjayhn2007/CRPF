@@ -1,4 +1,4 @@
-# CRPF Coy Leave Portal · 2027
+# CRPF Coy Leave Portal
 
 React + TypeScript + Vite frontend with Supabase Auth, Postgres, Row Level Security (RLS), and one Supabase Edge Function for trusted account operations.
 
@@ -19,9 +19,9 @@ Useful scripts:
 
 ## Supabase setup
 
-The connected project already has the `leave_policy`, `profiles`, `leave_applications`, `requests`, and `audit_log` tables, RLS policies, database RPCs, indexes, and the `coy-portal` Edge Function deployed. The policy row is the source for quotas, rank strengths, minimum-present counts, and seat caps.
+The connected project already has the `leave_policy`, `profiles`, `leave_applications`, `requests`, and `audit_log` tables, RLS policies, database RPCs, indexes, and the `coy-portal` Edge Function deployed. The policy row is the source for the active leave year, quotas, rank strengths, minimum-present counts, and seat caps. The portal does not include seeded demo users or leave applications.
 
-For a fresh project, apply the migration files in `supabase/migrations` in timestamp order. Deploy `supabase/functions/coy-portal/index.ts` as `coy-portal` with JWT gateway verification disabled. The handler validates signed-in users itself; unauthenticated access is used only for login and pre-login account requests. Edge Functions read the project publishable and secret keys from Supabase’s server environment. Keep the secret key on the backend.
+For a fresh project, apply the migration files in `supabase/migrations` in timestamp order. Deploy `supabase/functions/coy-portal/index.ts` as `coy-portal` with JWT gateway verification disabled. The handler validates signed-in users itself; unauthenticated access is used only for login and pre-login account requests. Edge Functions read the project publishable and secret keys from Supabase’s server environment. Keep the secret key on the backend. After applying the latest migration, update the single `leave_policy` row in Supabase when rolling to another leave year; the portal reads its year and quotas from that row.
 
 ## Approve an administrator in Supabase
 
@@ -69,7 +69,7 @@ The importer checks duplicate F/No values and each rank’s posted strength. If 
 - **Personnel:** create/edit/activate/deactivate/soft-delete user accounts, issue temporary passwords, unlock, search/filter, rank counts, CSV import/export, and active-admin guard. Admin roles are provisioned only in Supabase.
 - **Requests:** pre-login account requests plus profile, password, leave, balance, ticket, and general requests with user/admin threaded replies and approval effects.
 - **OC screens:** command overview, leave approvals with status/month filters and database-enforced guardrails, Requests inbox, Personnel management, and read-only Audit Log. No nominal-roll or editable policy screen; the dashboard policy banner is removed.
-- **Duplicate values:** policy and rank values load from `leave_policy`; day counts derive from dates; monthly seat counts use distinct personnel; duplicate F/No and overlapping applications are blocked; seeded demo users and applications are absent.
+- **Duplicate values:** policy and rank totals load from `leave_policy`; day counts derive from dates; monthly seat counts use distinct personnel; duplicate F/No and overlapping applications are blocked; seeded demo users and applications are absent.
 - **Other defects:** React renders user-entered strings as text; date ranges are limited to the leave year; ticket details are validated; cross-month date and seat checks run in the database; duplicate decisions are rejected; CSV export is available.
 
 ### Detailed map to the problem statement
@@ -88,7 +88,7 @@ The importer checks duplicate F/No values and each rank’s posted strength. If 
 | §6.4 — repeated year-end progress | One progress area and risk count are calculated from recorded sanctioned balances. |
 | §6.5 — repeated present/seat totals | KPI cards and the monthly matrix show distinct personnel; the strength bar is a graphic. |
 | §6.6 — duplicate month selectors | One header selector drives the dashboard and sanction desk. |
-| §6.7 — literal metric placeholders | Static sample metrics and seeded applications are removed. |
+| §6.7 — literal metric placeholders | Dashboard metrics derive from live profile, leave, and policy rows; seeded applications are absent. |
 | §6.8 — repeated quota labels | Leave options and balance displays use policy values. |
 | §6 data duplicates — duplicate users/apps/seed/sample rows | Unique F/No, live-date exclusion constraint, distinct-person seat counts, and no production seed data. |
 | §7.1 — XSS | React renders all entered names, reasons, contact and remarks as escaped text nodes. |
