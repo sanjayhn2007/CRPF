@@ -6,6 +6,7 @@ import './App.css'
 import './polish.css'
 import './theme.css'
 import './responsive-polish.css'
+import { LanguageToggle } from './i18n'
 
 type Role = 'USER' | 'ADMIN'
 type Profile = {
@@ -14,7 +15,7 @@ type Profile = {
 }
 type PersonnelEntry = Pick<Profile, 'id' | 'fno' | 'rank' | 'full_name' | 'platoon'>
 type Leave = {
-  id: string; profile_id: string; fno: string; rank: string; full_name: string; platoon: string; leave_type: string
+  id: string; profile_id: string | null; fno: string; rank: string; full_name: string; platoon: string; leave_type: string
   start_date: string; end_date: string; days: number; el_days: number; cl_days: number; govt_ticket: boolean
   ticket_mode?: string | null; ticket_from?: string | null; ticket_to?: string | null; contact: string; reason: string
   status: string; remarks: string; created_at: string
@@ -99,7 +100,6 @@ function App() {
   const isAdminRoute = window.location.pathname.replace(/\/+$/, '') === '/admin/login'
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
-  const [needsGoogleProfile, setNeedsGoogleProfile] = useState(false)
   const [authNotice, setAuthNotice] = useState('')
   const [booting, setBooting] = useState(Boolean(supabase))
   const [tab, setTab] = useState<Tab>('overview')
@@ -117,7 +117,6 @@ function App() {
   const [loadError, setLoadError] = useState('')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('PENDING')
-  const [passwordResetFor, setPasswordResetFor] = useState<{ fno: string; password: string } | null>(null)
   const [createDefaults, setCreateDefaults] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '' })
   const lastAction = useRef(0)
 
@@ -127,24 +126,15 @@ function App() {
   }, [])
 
   const loadProfile = useCallback(async (nextSession: Session | null) => {
-    if (!supabase || !nextSession) { setProfile(null); setNeedsGoogleProfile(false); return }
+    if (!supabase || !nextSession) { setProfile(null); return }
     const { data, error } = await supabase.from('profiles').select('*').eq('id', nextSession.user.id).maybeSingle()
-    if (error) { setProfile(null); setNeedsGoogleProfile(false); return }
-    if (!data) {
+    if (error) { setProfile(null); await supabase.auth.signOut(); return }
+    if (!data || data.role !== 'ADMIN' || data.status !== 'ACTIVE' || data.deleted_at) {
       setProfile(null)
-      const isGoogle = nextSession.user.app_metadata?.provider === 'google' || (nextSession.user.app_metadata?.providers ?? []).includes('google')
-      const intendedPortal = sessionStorage.getItem('crpf_google_portal')
-      if (isAdminRoute || intendedPortal === 'admin') {
-        setAuthNotice('This Google account is not provisioned as an administrator. Ask an administrator to provision it.')
-        sessionStorage.removeItem('crpf_google_portal')
-        setNeedsGoogleProfile(false)
-        await supabase.auth.signOut()
-      } else if (isGoogle && nextSession.user.email_confirmed_at) {
-        setNeedsGoogleProfile(true)
-      }
+        if (isAdminRoute) setAuthNotice('This account is not an active administrator. Ask an administrator to provision it in Supabase.')
+      await supabase.auth.signOut()
       return
     }
-    setNeedsGoogleProfile(false)
     setAuthNotice('')
     const intendedPortal = sessionStorage.getItem('crpf_google_portal')
     sessionStorage.removeItem('crpf_google_portal')
@@ -154,13 +144,8 @@ function App() {
       await supabase.auth.signOut()
       return
     }
-    setTab(data.role === 'ADMIN' ? 'overview' : 'apply')
+    setTab('overview')
     if (data.role === 'ADMIN' && !isAdminRoute) window.history.replaceState(null, '', '/admin/login')
-    if (data.role !== 'ADMIN' && isAdminRoute) {
-      setProfile(null)
-      await supabase.auth.signOut()
-      return
-    }
     setProfile(data as Profile)
     if (data.status !== 'ACTIVE' && data.status !== 'LOCKED' && data.status !== 'PENDING') {
       await supabase.auth.signOut()
@@ -179,7 +164,7 @@ function App() {
     const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => {
       lastAction.current = Date.now()
       setSession(next)
-      if (!next) { setProfile(null); setNeedsGoogleProfile(false); setTab('overview') }
+      if (!next) { setProfile(null); setTab('overview') }
       else window.setTimeout(() => void loadProfile(next), 0)
     })
     return () => listener.subscription.unsubscribe()
@@ -282,15 +267,11 @@ function App() {
     setPersonnelLoading(false)
   }, [session, profile])
 
-  const onGoogleProfileComplete = async (nextProfile: Profile) => {
-    setProfile(nextProfile)
-    setNeedsGoogleProfile(false)
-  }
+
 
   if (booting) return <div className="full-loader"><span className="loader" /> Loading your secure portal…</div>
   if (!isSupabaseConfigured || !supabase) return <SetupScreen />
-  if (session && needsGoogleProfile && !isAdminRoute) return <GoogleProfileCompletion session={session} onComplete={onGoogleProfileComplete} />
-  if (!session || !profile) return <LoginScreen portal={isAdminRoute ? 'admin' : 'user'} onSignedIn={onSignedIn} authNotice={authNotice} />
+  if (!session || !profile) return isAdminRoute ? <LoginScreen portal="admin" onSignedIn={onSignedIn} authNotice={authNotice} /> : <PublicLeavePortal />
   if (profile.status === 'LOCKED') return <LockedScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
   if (profile.status === 'PENDING') return <AwaitingApprovalScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
   if (!policy) return <PolicyLoadError busy={loading} onRetry={() => void refreshData()} onLogout={() => void supabase.auth.signOut()} />
@@ -330,7 +311,7 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <div><div className="eyebrow">{isAdmin ? 'COMMAND · ADMINISTRATOR' : 'CRPF PERSONNEL · SELF SERVICE'}</div><h1>{navItems.find((item) => item.id === tab)?.label ?? 'Coy leave portal'}</h1></div>
-          <div className="topbar-actions">{isAdmin && <><button className="button secondary admin-refresh" aria-label="Refresh portal data" title="Refresh portal data" onClick={() => void refreshData()} disabled={loading}><span className="refresh-full">{loading ? 'Refreshing…' : 'Refresh'}</span><span className="refresh-compact" aria-hidden="true">↻</span></button><label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`${policy.leave_year}-${String(index + 1).padStart(2, '0')}`}>{label} {policy.leave_year}</option>)}</select></label></>}
+          <div className="topbar-actions"><LanguageToggle />{isAdmin && <><button className="button secondary admin-refresh" aria-label="Refresh portal data" title="Refresh portal data" onClick={() => void refreshData()} disabled={loading}><span className="refresh-full">{loading ? 'Refreshing…' : 'Refresh'}</span><span className="refresh-compact" aria-hidden="true">↻</span></button><label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`${policy.leave_year}-${String(index + 1).padStart(2, '0')}`}>{label} {policy.leave_year}</option>)}</select></label></>}
             <div className="top-user"><span className="online-dot" /><span>{profile.role === 'ADMIN' ? 'COMMAND ADMIN' : 'ACTIVE PERSONNEL'}</span></div></div>
         </header>
         {loadError && isAdmin && <div className="page-pad portal-alert-wrap"><div className="portal-load-alert" role="alert"><span className="portal-load-alert-icon"><Icon name="file" /></span><div className="portal-load-alert-copy"><strong>Some information is unavailable</strong><span>{loadError}</span></div><button className="button secondary compact-button" onClick={() => void refreshData()} disabled={loading}>{loading ? 'Retrying…' : 'Retry'}</button></div></div>}
@@ -341,19 +322,14 @@ function App() {
           {tab === 'personnel' && !isAdmin && <PersonnelDirectory rows={personnel} loading={personnelLoading} error={personnelError} onRetry={() => void loadPersonnel()} />}
           {tab === 'my-requests' && !isAdmin && <RequestsPage profile={profile} requests={requests.filter((item) => item.profile_id === profile.id)} leaves={leaves.filter((item) => item.profile_id === profile.id)} policy={policy} notify={announce} onChanged={refreshData} />}
           {tab === 'sanction' && isAdmin && <SanctionDesk leaves={leaves} profiles={profiles} month={month} policy={policy} statusFilter={statusFilter} setStatusFilter={setStatusFilter} notify={announce} onChanged={refreshData} />}
-          {tab === 'inbox' && isAdmin && <RequestsInbox requests={requests.filter((item) => ['OPEN', 'REPLIED'].includes(item.status))} notify={announce} onChanged={refreshData} onTempPassword={setPasswordResetFor} />}
-          {tab === 'users' && isAdmin && <UserManagement profiles={profiles} policy={policy} search={search} setSearch={setSearch} defaults={createDefaults} setDefaults={setCreateDefaults} notify={announce} onChanged={refreshData} onTempPassword={setPasswordResetFor} />}
+          {tab === 'inbox' && isAdmin && <RequestsInbox requests={requests.filter((item) => ['OPEN', 'REPLIED'].includes(item.status))} notify={announce} onChanged={refreshData} />}
+          {tab === 'users' && isAdmin && <UserManagement profiles={profiles} policy={policy} search={search} setSearch={setSearch} defaults={createDefaults} setDefaults={setCreateDefaults} notify={announce} onChanged={refreshData} />}
           {tab === 'audit' && isAdmin && <AuditLog rows={audit} />}
           {loading && <div className="loading-line"><span className="loader small" /> Syncing latest records</div>}
         </div>
       </main>
       {toast && <div className="toast" role="status">{toast}</div>}
-      {passwordResetFor && <div className="modal-backdrop" role="presentation"><div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="temp-password-title">
-        <div className="modal-icon"><Icon name="shield" /></div><h2 id="temp-password-title">Temporary password issued</h2>
-        <p>Provide this once to <strong>{passwordResetFor.fno}</strong>. They must choose a new password at next sign in.</p>
-        <div className="secret-value">{passwordResetFor.password}</div><button className="button primary full" onClick={() => { void navigator.clipboard?.writeText(passwordResetFor.password); announce('Temporary password copied.'); setPasswordResetFor(null) }}>Copy and close</button>
-        <button className="text-button full" onClick={() => setPasswordResetFor(null)}>Close</button>
-      </div></div>}
+
     </div>
   )
 }
@@ -366,82 +342,63 @@ function SetupScreen() {
   return <div className="auth-screen"><div className="auth-card"><CrpfLogo className="large" /><div className="eyebrow">CRPF COY LEAVE</div><h1>Portal setup required</h1><p>Set the Supabase project URL and publishable key in <code>.env.local</code>, then restart Vite.</p><pre>VITE_SUPABASE_URL=https://your-project.supabase.co<br />VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_…</pre></div></div>
 }
 
-function LoginScreen({ portal, onSignedIn, authNotice = '' }: { portal: 'user' | 'admin'; onSignedIn: (session: Session) => Promise<void>; authNotice?: string }) {
+function PublicLeavePortal() {
+  const [policy, setPolicy] = useState<{ leave_year: number; el_quota: number; cl_quota: number } | null>(null)
+  const [form, setForm] = useState({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', leave_type: '', start_date: '', end_date: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', ticket_from: '', ticket_to: '' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [reference, setReference] = useState('')
+  const yearStart = policy ? `${policy.leave_year}-01-01` : undefined
+  const yearEnd = policy ? `${policy.leave_year}-12-31` : undefined
+  useEffect(() => { void supabase?.functions.invoke('coy-portal', { body: { op: 'public_policy' } }).then(({ data, error: invokeError }) => {
+    if (invokeError || !data?.policy) setError('Leave details are temporarily unavailable. Please try again later.')
+    else setPolicy(data.policy as { leave_year: number; el_quota: number; cl_quota: number })
+  }) }, [])
+  const submit = async (event: FormEvent) => {
+    event.preventDefault(); setError(''); setBusy(true)
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave', application: { ...form, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
+    if (invokeError || data?.error || !data?.application_id) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your application. Check the details and try again.'))
+    else setReference(String(data.application_id))
+    setBusy(false)
+  }
+  const reset = () => { setReference(''); setError(''); setForm({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', leave_type: '', start_date: '', end_date: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', ticket_from: '', ticket_to: '' }) }
+  return <main className="public-portal">
+    <header className="public-header"><a className="public-brand" href="/"><CrpfLogo /><span><b>CRPF · COY LEAVE</b><small>PERSONNEL SERVICES</small></span></a><div className="public-header-actions"><LanguageToggle /><a className="admin-entry" href="/admin/login">Administrator sign in</a></div></header>
+    <section className="public-hero"><div className="public-hero-copy"><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1>Leave services,<br /><em>with clarity and care.</em></h1><p>A simple service for personnel to apply for leave. No account or password is needed.</p></div><CrpfLogo className="public-hero-emblem" /></section>
+    <section className="public-form-wrap"><div className="public-form-heading"><div><div className="eyebrow">{policy ? `LEAVE YEAR ${policy.leave_year}` : 'PERSONNEL SERVICES'}</div><h2>Leave application</h2><p>Enter your details and leave dates below. No account or password is needed.</p></div>{policy && <div className="quota-note">Earned leave <b>{policy.el_quota} days</b><span>·</span> Casual leave <b>{policy.cl_quota} days</b></div>}</div>
+      {reference ? <div className="submission-success" role="status"><div className="success-mark">✓</div><h2>Application received</h2><p>Your application reference is</p><strong>{reference}</strong><p>Keep this reference for your records. The command team will review your application.</p><button className="button primary" onClick={reset}>Submit another application</button></div> : <form className="public-form" onSubmit={(event) => void submit(event)}>
+        <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label><label>Leave type<select required value={form.leave_type} onChange={(e) => setForm({ ...form, leave_type: e.target.value })}><option value="">Choose leave type</option>{Object.entries(leaveTypes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label>Start date<input required type="date" min={yearStart} max={yearEnd} value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value, end_date: e.target.value > form.end_date ? '' : form.end_date })} /></label><label>End date<input required type="date" min={form.start_date || yearStart} max={yearEnd} value={form.end_date} onChange={(e) => setForm({ ...form, end_date: e.target.value })} /></label></div>
+        <label>Reason (optional)<textarea rows={3} maxLength={1000} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
+        <label className="public-checkbox"><input type="checkbox" checked={form.govt_ticket} onChange={(e) => setForm({ ...form, govt_ticket: e.target.checked })} /> Government ticket required</label>
+        {form.govt_ticket && <div className="public-field-grid ticket-fields"><label>Ticket mode<select value={form.ticket_mode} onChange={(e) => setForm({ ...form, ticket_mode: e.target.value })}><option value="RAIL">Rail</option><option value="AIR">Air</option><option value="BUS">Bus</option></select></label><label>From<input required value={form.ticket_from} onChange={(e) => setForm({ ...form, ticket_from: e.target.value })} /></label><label>To<input required value={form.ticket_to} onChange={(e) => setForm({ ...form, ticket_to: e.target.value })} /></label></div>}
+        <ErrorText>{error}</ErrorText><button className="button primary public-submit" disabled={busy || !policy}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrow" /></button><p className="public-privacy"><Icon name="shield" /> Your details are shared with authorized command staff to process this leave application.</p>
+      </form>}
+    </section><footer className="public-footer">Central Reserve Police Force · Personnel leave services</footer>
+  </main>
+}
+
+function LoginScreen({ portal, onSignedIn, authNotice = '' }: { portal: 'admin'; onSignedIn: (session: Session) => Promise<void>; authNotice?: string }) {
   const [fno, setFno] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false)
-  const [mode, setMode] = useState<'signup' | 'login'>(portal === 'admin' || window.location.search.includes('mode=login') ? 'login' : 'signup')
-  const [signup, setSignup] = useState({ full_name: '', fno: '', rank: 'CT', platoon: '', email: '', password: '' })
-  const [notice, setNotice] = useState('')
   const signInWithGoogle = async () => {
-    setBusy(true); setError(''); setNotice('')
-    sessionStorage.setItem('crpf_google_portal', portal)
+    setBusy(true); setError(''); sessionStorage.setItem('crpf_google_portal', portal)
     const { error: oauthError } = await supabase!.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${window.location.origin}/` } })
     if (oauthError) { sessionStorage.removeItem('crpf_google_portal'); setError(oauthError.message); setBusy(false) }
   }
   const signIn = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError('')
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'login', fno, password, audience: portal } })
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'login', fno, password, audience: 'admin' } })
     if (invokeError || data?.error || !data?.session) { setError(data?.error ?? await functionErrorMessage(invokeError, 'Unable to sign in.')); setBusy(false); return }
     const { data: sessionData, error: sessionError } = await supabase!.auth.setSession(data.session)
     if (sessionError || !sessionData.session) { setError(sessionError?.message ?? 'Could not establish a session.'); setBusy(false); return }
     await onSignedIn(sessionData.session); setBusy(false)
   }
-  const submitSignup = async (event: FormEvent) => {
-    event.preventDefault(); setBusy(true); setError(''); setNotice('')
-    const fnoValue = signup.fno.trim().toUpperCase()
-    if (!/^[A-Z0-9/-]{1,24}$/.test(fnoValue)) { setError('Enter a valid Force Number.'); setBusy(false); return }
-    const { data, error: signupError } = await supabase!.auth.signUp({
-      email: signup.email.trim().toLowerCase(), password: signup.password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/`,
-        data: { signup_flow: 'self_service', fno: fnoValue, rank: signup.rank, full_name: signup.full_name.trim(), platoon: signup.platoon.trim() },
-      },
-    })
-    if (signupError) setError(signupError.message)
-    else if (data.session) await onSignedIn(data.session)
-    else {
-      setMode('login')
-      setNotice('Account created. Check your email to confirm your address, then sign in here.')
-    }
-    setBusy(false)
-  }
-  return <div className="auth-screen">
-    <div className="auth-aside"><div className="auth-aside-inner"><CrpfLogo className="inverse" /><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1>Leave services,<br /><em>with clarity and care.</em></h1><p>A secure digital service for personnel to submit leave applications and for command staff to review them.</p>
-      <div className="auth-rule"><span>PERSONNEL</span><span>COMMAND</span><span>CRPF</span><small>SELF SERVICE</small><small>REVIEW</small><small>LEAVE PORTAL</small></div></div></div>
-    <div className="auth-main"><div className="auth-card">
-      <div className="brand-mobile"><CrpfLogo /><strong>CRPF · COY LEAVE</strong></div>
-      {authNotice && <div className="alert alert-error" role="alert">{authNotice}</div>}{notice && <div className="alert alert-success" role="status">{notice}</div>}
-      {portal === 'user' && mode === 'signup' ? <><div className="eyebrow">PERSONNEL REGISTRATION</div><h2>Create your account</h2><p className="auth-copy">Sign up with your details, confirm your email, then sign in.</p><form className="form-stack" onSubmit={submitSignup}>
-        <label>Full name<input required maxLength={120} value={signup.full_name} onChange={(e) => setSignup({ ...signup, full_name: e.target.value })} /></label>
-        <div className="form-row"><label>Force Number<input required maxLength={24} value={signup.fno} onChange={(e) => setSignup({ ...signup, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={signup.rank} onChange={(e) => setSignup({ ...signup, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label></div>
-        <label>Platoon<input maxLength={40} value={signup.platoon} onChange={(e) => setSignup({ ...signup, platoon: e.target.value })} /></label><label>Email address<input required type="email" autoComplete="email" value={signup.email} onChange={(e) => setSignup({ ...signup, email: e.target.value })} /></label>
-        <label>Password<input required minLength={12} type="password" autoComplete="new-password" value={signup.password} onChange={(e) => setSignup({ ...signup, password: e.target.value })} /><small>At least 12 characters.</small></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Creating account…' : 'Sign up'}<Icon name="arrow" /></button><div className="auth-divider">or</div><button type="button" className="button secondary full" disabled={busy} onClick={() => void signInWithGoogle()}>Continue with Google</button></form>
-        <div className="auth-links"><button className="text-button" onClick={() => { setMode('login'); setError(''); setNotice('') }}>Already have an account? Sign in</button><a className="text-button" href="/admin/login">Administrator sign in</a></div>
-      </> : <><div className="eyebrow">{portal === 'admin' ? 'ADMINISTRATOR ACCESS' : 'SECURE ACCESS'}</div><h2>{portal === 'admin' ? 'Admin sign in' : 'Welcome back'}</h2><p className="auth-copy">Sign in with your Force Number and password.</p>{portal === 'admin' && <p className="admin-access-note">Only accounts marked <b>ADMIN</b> and <b>ACTIVE</b> in Supabase can sign in here.</p>}<form onSubmit={signIn} className="form-stack">
-        <label>Force Number<div className="input-icon"><span>F/No</span><input required autoFocus autoComplete="username" value={fno} onChange={(e) => setFno(e.target.value.toUpperCase())} placeholder="Enter your F/No" /></div></label>
-        <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" /></label>
-        <ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<Icon name="arrow" /></button><div className="auth-divider">or</div><button type="button" className="button secondary full" disabled={busy} onClick={() => void signInWithGoogle()}>Continue with Google</button></form>
-        {portal === 'user' && <div className="auth-links"><button className="text-button" onClick={() => { setMode('signup'); setError(''); setNotice('') }}>Create a user account</button><a className="text-button" href="/admin/login">Administrator sign in</a></div>}
-      </>}
-      <div className="auth-privacy"><Icon name="shield" /> Your access and administrative actions are logged securely.</div>
-    </div></div>
-  </div>
-}
-
-function GoogleProfileCompletion({ session, onComplete }: { session: Session; onComplete: (profile: Profile) => void }) {
-  const [form, setForm] = useState({ full_name: String(session.user.user_metadata?.full_name ?? session.user.user_metadata?.name ?? ''), fno: '', rank: 'CT', platoon: '' })
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const submit = async (event: FormEvent) => {
-    event.preventDefault(); setBusy(true); setError('')
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'complete_google_profile', profile: { ...form, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim() } } })
-    if (invokeError || data?.error || !data?.profile) { setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not finish your profile.')); setBusy(false); return }
-    onComplete(data.profile as Profile); setBusy(false)
-  }
-  return <div className="auth-screen"><div className="auth-card centered"><CrpfLogo className="large" /><div className="eyebrow">PERSONNEL REGISTRATION</div><h1>Complete your profile</h1><p className="auth-copy">Signed in as {session.user.email}. Add your service details to continue.</p><form className="form-stack" onSubmit={submit}>
-    <label>Full name<input required maxLength={120} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label>
-    <div className="form-row"><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label></div>
-    <label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Saving profile…' : 'Continue'}</button>
-  </form><button className="text-button full" onClick={() => void supabase!.auth.signOut()}>Sign out</button></div></div>
+  return <div className="auth-screen"><div className="auth-aside"><div className="auth-aside-inner"><CrpfLogo className="inverse" /><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1>Leave services,<br /><em>with clarity and care.</em></h1><p>For command staff to review personnel leave applications.</p></div></div><div className="auth-main"><div className="auth-card">
+    <div className="auth-card-actions"><LanguageToggle /><a className="text-button" href="/">Leave application</a></div><div className="brand-mobile"><CrpfLogo /><strong>CRPF · COY LEAVE</strong></div>{authNotice && <div className="alert alert-error" role="alert">{authNotice}</div>}
+    <div className="eyebrow">ADMINISTRATOR ACCESS</div><h2>Admin sign in</h2><p className="auth-copy">Sign in with your Force Number and password.</p><p className="admin-access-note">Only accounts marked <b>ADMIN</b> and <b>ACTIVE</b> in Supabase can sign in here.</p><form onSubmit={(event) => void signIn(event)} className="form-stack">
+      <label>Force Number<div className="input-icon"><span>F/No</span><input required autoFocus autoComplete="username" value={fno} onChange={(e) => setFno(e.target.value.toUpperCase())} placeholder="Enter your F/No" /></div></label><label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" /></label>
+      <ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<Icon name="arrow" /></button><div className="auth-divider">or</div><button type="button" className="button secondary full" disabled={busy} onClick={() => void signInWithGoogle()}>Continue with Google</button>
+    </form><div className="auth-privacy"><Icon name="shield" /> Your access and administrative actions are logged securely.</div>
+  </div></div></div>
 }
 
 function LockedScreen({ fno, onLogout }: { fno: string; onLogout: () => void }) {
@@ -464,28 +421,30 @@ function Overview({ profile, profiles, leaves, month, policy, onExport }: { prof
   const active = profiles.filter((item) => item.status === 'ACTIVE' && !item.deleted_at)
   const pending = leaves.filter((item) => item.status === 'PENDING' && (month === 'all' || overlapsMonth(item, monthIndex(month), policy.leave_year))).length
   const sanctioned = leaves.filter((item) => activeLeave(item) && (month === 'all' || overlapsMonth(item, monthIndex(month), policy.leave_year)))
-  const peopleAway = new Set(sanctioned.map((item) => item.profile_id)).size
+  const peopleAway = new Set(sanctioned.map((item) => item.fno.toUpperCase())).size
   const selectedMonth = month === 'all' ? 0 : monthIndex(month)
   const totalAtEnd = new Set(active.filter((person) => {
-    const used = (person.balance_year === policy.leave_year ? person.base_el_used + person.base_cl_used : 0) + leaves.filter((item) => item.profile_id === person.id && item.status === 'SANCTIONED').reduce((sum, item) => sum + item.el_days + item.cl_days, 0)
+    const used = (person.balance_year === policy.leave_year ? person.base_el_used + person.base_cl_used : 0) + leaves.filter((item) => item.fno.toUpperCase() === person.fno.toUpperCase() && item.status === 'SANCTIONED').reduce((sum, item) => sum + item.el_days + item.cl_days, 0)
     return used >= policy.el_quota + policy.cl_quota
   }).map((person) => person.id)).size
   const targetMet = new Set(active.filter((person) => {
-    const used = (person.balance_year === policy.leave_year ? person.base_pre_june_days : 0) + leaves.filter((item) => item.profile_id === person.id && item.status === 'SANCTIONED').reduce((sum, item) => sum + daysThrough(item.start_date, item.end_date, policy.early_cutoff, policy.leave_year) * ((item.el_days + item.cl_days) / item.days), 0)
+    const used = (person.balance_year === policy.leave_year ? person.base_pre_june_days : 0) + leaves.filter((item) => item.fno.toUpperCase() === person.fno.toUpperCase() && item.status === 'SANCTIONED').reduce((sum, item) => sum + daysThrough(item.start_date, item.end_date, policy.early_cutoff, policy.leave_year) * ((item.el_days + item.cl_days) / item.days), 0)
     return used >= policy.pre_june_target
   }).map((person) => person.id)).size
   const rankList = Object.keys(policy.posted_strength)
   const matrix = rankList.map((rank) => {
     const people = active.filter((person) => person.rank === rank)
-    const away = new Set(sanctioned.filter((item) => item.rank === rank).map((item) => item.profile_id)).size
-    return { rank, total: people.length, away, present: people.length - away, minimum: policy.minimum_present[rank] }
+    const away = new Set(sanctioned.filter((item) => item.rank === rank).map((item) => item.fno.toUpperCase())).size
+    const total = Math.max(people.length, policy.posted_strength[rank] ?? 0)
+    return { rank, total, away, present: Math.max(0, total - away), minimum: policy.minimum_present[rank] }
   })
   const yearRows = months.map((name, index) => {
     const rows = leaves.filter((item) => item.status === 'SANCTIONED' && overlapsMonth(item, index, policy.leave_year))
-    const away = new Set(rows.map((item) => item.profile_id)).size
+    const away = new Set(rows.map((item) => item.fno.toUpperCase())).size
     const cutoffMonth = Number(policy.early_cutoff.slice(5, 7)) - 1
     const cap = index < cutoffMonth ? policy.pre_june_seat_cap : index === cutoffMonth ? `${policy.pre_june_seat_cap} / ${policy.post_june_seat_cap}` : policy.post_june_seat_cap
-    return { name, away, present: active.length - away, cap }
+    const totalStrength = Math.max(active.length, Object.values(policy.posted_strength).reduce((sum, value) => sum + value, 0))
+    return { name, away, present: Math.max(0, totalStrength - away), cap }
   })
   const maxAway = Math.max(1, ...yearRows.map((row) => row.away))
   const yearEndRisks = Math.max(0, active.length - totalAtEnd)
@@ -498,7 +457,7 @@ function Overview({ profile, profiles, leaves, month, policy, onExport }: { prof
         <div className="table-scroll"><table><thead><tr><th>Rank</th><th>Posted</th><th>On leave</th><th>Present</th><th>Minimum</th><th>Check</th></tr></thead><tbody>{matrix.map((row) => <tr key={row.rank}><td><b>{row.rank}</b></td><td>{row.total}</td><td>{row.away}</td><td className="strong-cell">{row.present}</td><td>{row.minimum}</td><td><span className={`status-pill ${row.present >= row.minimum ? 'good' : 'bad'}`}>{row.present >= row.minimum ? 'Within limit' : 'Below min'}</span></td></tr>)}</tbody></table></div>
         <div className="strength-summary"><div className="strength-meta"><span>COY STRENGTH</span><b>{active.length} active</b></div><div className="strength-bar"><span style={{ width: `${Math.min(100, active.length / Object.values(policy.posted_strength).reduce((sum, value) => sum + value, 0) * 100)}%` }} /></div><small>Rank distribution updates from active user accounts.</small></div>
       </section>
-      <section className="panel year-panel"><div className="panel-heading"><div><div className="eyebrow">QUOTA MILESTONES</div><h3>Year-end readiness</h3><p>Based on sanctioned balance-consuming leave.</p></div><span className="calendar-icon">27</span></div>
+      <section className="panel year-panel"><div className="panel-heading"><div><div className="eyebrow">QUOTA MILESTONES</div><h3>Year-end readiness</h3><p>Based on sanctioned balance-consuming leave.</p></div><span className="calendar-icon">{String(policy.leave_year).slice(-2)}</span></div>
         <div className="milestone"><div className="milestone-copy"><div><b>Early-year target · {niceDate(policy.early_cutoff)}</b><small>{policy.pre_june_target} days recorded</small></div><strong>{targetMet}/{active.length}</strong></div><div className="progress-track"><span style={{ width: `${active.length ? targetMet / active.length * 100 : 0}%` }} /></div></div>
         <div className="milestone"><div className="milestone-copy"><div><b>Year-end · 31 December</b><small>{policy.el_quota + policy.cl_quota} days recorded</small></div><strong>{totalAtEnd}/{active.length}</strong></div><div className="progress-track gold"><span style={{ width: `${active.length ? totalAtEnd / active.length * 100 : 0}%` }} /></div></div>
         <div className="milestone-foot"><span className="risk-dot" /> Figures update from approved applications and balance corrections.</div>
@@ -675,7 +634,7 @@ function SanctionDesk({ leaves, profiles, month, policy, statusFilter, setStatus
   const active = profiles.filter((item) => item.status === 'ACTIVE' && !item.deleted_at)
   return <><SectionTitle eyebrow="OC DECISION WORKSPACE" title="Sanction desk" description="Review applications with the current period’s seat cap and rank minimums in view." right={<div className="select-inline"><span>STATUS</span><select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="PENDING">Pending</option><option value="SANCTIONED">Sanctioned</option><option value="REJECTED">Rejected</option><option value="ALL">All statuses</option></select></div>} />
     <div className="guardrail-bar"><div><span className="guardrail-dot" /><b>Sanction guardrails active</b><span>Seat and rank checks run again in the database when you sanction.</span></div><label className="override-toggle"><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /><span>OC emergency override</span></label></div>
-    <div className="rank-guard-grid">{Object.keys(policy.posted_strength).map((rank) => { const total = active.filter((person) => person.rank === rank).length; const away = new Set(leaves.filter((item) => item.rank === rank && item.status === 'SANCTIONED' && (month === 'all' || overlapsMonth(item, monthIndex(month), policy.leave_year))).map((item) => item.profile_id)).size; return <div key={rank}><span>{rank}</span><b>{Math.max(0, total - away)} <small>present</small></b><em>min {policy.minimum_present[rank]}</em></div> })}</div>
+    <div className="rank-guard-grid">{Object.keys(policy.posted_strength).map((rank) => { const total = active.filter((person) => person.rank === rank).length; const away = new Set(leaves.filter((item) => item.rank === rank && item.status === 'SANCTIONED' && (month === 'all' || overlapsMonth(item, monthIndex(month), policy.leave_year))).map((item) => item.fno.toUpperCase())).size; return <div key={rank}><span>{rank}</span><b>{Math.max(0, total - away)} <small>present</small></b><em>min {policy.minimum_present[rank]}</em></div> })}</div>
     <ErrorText>{error}</ErrorText><div className="sanction-list">{filtered.length ? filtered.map((item) => <article className="panel sanction-card" key={item.id}><div className="sanction-card-top"><div className="applicant"><div className="avatar pale">{item.full_name.slice(0, 1)}</div><div><b>{item.full_name}</b><span>{item.rank} · F/No {item.fno} · {item.platoon || 'Platoon not set'}</span></div></div><span className={`status-pill ${item.status.toLowerCase()}`}>{item.status}</span></div>
       <div className="sanction-summary"><div><span>LEAVE TYPE</span><b>{leaveLabel(item.leave_type)}</b></div><div><span>PERIOD</span><b>{niceDate(item.start_date)} – {niceDate(item.end_date)}</b></div><div><span>DURATION</span><b>{item.days} days</b></div></div>
       {item.govt_ticket && <div className="ticket-panel"><b>Govt ticket · {item.ticket_mode}</b><span>{item.ticket_from} → {item.ticket_to}</span></div>}{item.reason && <p className="reason-box">{item.reason}</p>}
@@ -683,21 +642,19 @@ function SanctionDesk({ leaves, profiles, month, policy, statusFilter, setStatus
   </>
 }
 
-function RequestsInbox({ requests, notify, onChanged, onTempPassword }: { requests: RequestRow[]; notify: (message: string) => void; onChanged: () => Promise<void>; onTempPassword: (value: { fno: string; password: string }) => void }) {
+function RequestsInbox({ requests, notify, onChanged }: { requests: RequestRow[]; notify: (message: string) => void; onChanged: () => Promise<void> }) {
   const [remarks, setRemarks] = useState<Record<string, string>>({}); const [busy, setBusy] = useState(''); const [error, setError] = useState('')
   const decide = async (item: RequestRow, status: 'APPROVED' | 'REJECTED' | 'REPLIED' | 'CLOSED') => {
     setBusy(item.id); setError('')
-    if (status === 'APPROVED' && item.request_type === 'PASSWORD_RESET' && item.profile_id) {
-      const { data, error: resetError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'reset_password', id: item.profile_id } })
-      if (resetError || data?.error) { setError(data?.error ?? resetError?.message ?? 'Password reset failed.'); setBusy(''); return }
-      onTempPassword({ fno: (data as { fno: string }).fno, password: (data as { temporary_password: string }).temporary_password })
+    if (status === 'APPROVED' && item.request_type === 'PASSWORD_RESET') {
+      setError('Personnel no longer use login accounts. Close this legacy password request instead.')
+      setBusy('')
+      return
     }
     if (status === 'APPROVED' && item.request_type === 'ACCOUNT_ACCESS') {
-      const user = { fno: String(item.payload.fno ?? ''), rank: String(item.payload.rank ?? ''), full_name: String(item.payload.full_name ?? ''), platoon: String(item.payload.platoon ?? ''), role: 'USER' }
+      const user = { fno: String(item.payload.fno ?? ''), rank: String(item.payload.rank ?? ''), full_name: String(item.payload.full_name ?? ''), platoon: String(item.payload.platoon ?? '') }
       const { data, error: createError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'create_user', user } })
-      if (createError || data?.error) { setError(data?.error ?? createError?.message ?? 'Account could not be created.'); setBusy(''); return }
-      const created = (data as { user: { fno: string; temporary_password: string } }).user
-      onTempPassword({ fno: created.fno, password: created.temporary_password })
+      if (createError || data?.error) { setError(data?.error ?? createError?.message ?? 'Personnel record could not be created.'); setBusy(''); return }
     }
     const { error: rpcError } = await supabase!.rpc('admin_decide_request', { p_id: item.id, p_status: status, p_remarks: remarks[item.id] ?? '', p_reply: remarks[item.id] ?? '' })
     if (rpcError) setError(rpcError.message)
@@ -705,10 +662,10 @@ function RequestsInbox({ requests, notify, onChanged, onTempPassword }: { reques
     setBusy('')
   }
   const ordered = [...requests].sort((a, b) => Number(['OPEN', 'REPLIED'].includes(b.status)) - Number(['OPEN', 'REPLIED'].includes(a.status)))
-  return <><SectionTitle eyebrow="USER SUPPORT" title="Requests inbox" description="Review profile, password, leave, balance, ticket, access and general requests." right={<span className="pill warning">{requests.filter((item) => ['OPEN', 'REPLIED'].includes(item.status)).length} needs attention</span>} />
+  return <><SectionTitle eyebrow="COMMAND INBOX" title="Requests inbox" description="Review personnel, leave, balance, ticket and general requests." right={<span className="pill warning">{requests.filter((item) => ['OPEN', 'REPLIED'].includes(item.status)).length} needs attention</span>} />
     <ErrorText>{error}</ErrorText><div className="inbox-list">{ordered.length ? ordered.map((item) => <article className="panel inbox-card" key={item.id}><div className="inbox-card-head"><div className="requester-avatar">{item.profile?.full_name?.slice(0, 1) ?? String(item.payload.full_name ?? '?').slice(0, 1)}</div><div><b>{item.profile?.full_name ?? String(item.payload.full_name ?? 'New account request')}</b><span>{item.profile ? `${item.profile.rank} · ${item.profile.fno}` : `F/No ${String(item.payload.fno ?? '')} · ${String(item.payload.rank ?? '')}`}</span></div><span className={`status-pill ${item.status.toLowerCase()}`}>{item.status}</span></div>
       <div className="inbox-type"><span>REQUEST</span><b>{requestLabel(item.request_type)}</b></div><p className="request-reason">{item.reason}</p><RequestPayload payload={item.payload} /><div className="request-date">Received {new Date(item.created_at).toLocaleString('en-IN')}</div>
-      {item.admin_remarks && <div className="admin-note"><b>Previous reply:</b> {item.admin_remarks}</div>}{['OPEN', 'REPLIED'].includes(item.status) && <><label>Admin reply / decision notes<textarea rows={2} maxLength={2000} value={remarks[item.id] ?? ''} onChange={(e) => setRemarks({ ...remarks, [item.id]: e.target.value })} placeholder="Reply to the user or add decision notes" /></label><div className="inbox-actions"><button className="button secondary" disabled={busy === item.id} onClick={() => void decide(item, 'REPLIED')}>Reply</button>{item.request_type !== 'GENERAL_QUERY' && <button className="button primary" disabled={busy === item.id} onClick={() => void decide(item, 'APPROVED')}>Approve request</button>}<button className="button danger-light" disabled={busy === item.id} onClick={() => void decide(item, 'REJECTED')}>Reject</button><button className="button secondary" disabled={busy === item.id} onClick={() => void decide(item, 'CLOSED')}>Close</button></div></>}</article>) : <div className="empty-state"><div className="empty-icon"><Icon name="inbox" /></div><h3>Inbox is clear</h3><p>New user requests will appear here.</p></div>}</div>
+      {item.admin_remarks && <div className="admin-note"><b>Previous reply:</b> {item.admin_remarks}</div>}{['OPEN', 'REPLIED'].includes(item.status) && <><label>Admin reply / decision notes<textarea rows={2} maxLength={2000} value={remarks[item.id] ?? ''} onChange={(e) => setRemarks({ ...remarks, [item.id]: e.target.value })} placeholder="Reply to the requester or add decision notes" /></label><div className="inbox-actions"><button className="button secondary" disabled={busy === item.id} onClick={() => void decide(item, 'REPLIED')}>Reply</button>{item.request_type !== 'GENERAL_QUERY' && item.request_type !== 'PASSWORD_RESET' && <button className="button primary" disabled={busy === item.id} onClick={() => void decide(item, 'APPROVED')}>Approve request</button>}<button className="button danger-light" disabled={busy === item.id} onClick={() => void decide(item, 'REJECTED')}>Reject</button><button className="button secondary" disabled={busy === item.id} onClick={() => void decide(item, 'CLOSED')}>Close</button></div></>}</article>) : <div className="empty-state"><div className="empty-icon"><Icon name="inbox" /></div><h3>Inbox is clear</h3><p>New requests will appear here.</p></div>}</div>
   </>
 }
 
@@ -719,9 +676,9 @@ function RequestPayload({ payload }: { payload: Record<string, string | number |
 
 type UserForm = { fno: string; rank: string; full_name: string; platoon: string }
 
-function UserManagement({ profiles, policy, search, setSearch, defaults, setDefaults, notify, onChanged, onTempPassword }: {
+function UserManagement({ profiles, policy, search, setSearch, defaults, setDefaults, notify, onChanged }: {
   profiles: Profile[]; policy: LeavePolicy; search: string; setSearch: (value: string) => void; defaults: UserForm; setDefaults: (value: UserForm) => void
-  notify: (message: string) => void; onChanged: () => Promise<void>; onTempPassword: (value: { fno: string; password: string }) => void
+  notify: (message: string) => void; onChanged: () => Promise<void>
 }) {
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [editing, setEditing] = useState<Profile | null>(null); const [editForm, setEditForm] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '' })
   const [rankFilter, setRankFilter] = useState('ALL'); const [userStatusFilter, setUserStatusFilter] = useState('ALL')
@@ -738,9 +695,9 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
       if (capacity && window.confirm(`${capacity.rank} accounts would exceed the posted strength (${capacity.current}/${capacity.posted}). Create this account anyway?`)) {
         const retry = await supabase!.functions.invoke('coy-portal', { body: { op: 'create_user', user: defaults, force_capacity: true } })
         if (retry.error || retry.data?.error) setError(retry.data?.error ?? retry.error?.message ?? 'Could not create account.')
-        else { const item = (retry.data as { user: { fno: string; temporary_password: string } }).user; onTempPassword({ fno: item.fno, password: item.temporary_password }); setDefaults({ ...defaults, fno: '', full_name: '', platoon: '' }); await onChanged() }
+        else { setDefaults({ ...defaults, fno: '', full_name: '', platoon: '' }); notify('Personnel record created.'); await onChanged() }
       } else setError(response.data?.error ?? response.error?.message ?? 'Could not create account.')
-    } else { const item = (response.data as { user: { fno: string; temporary_password: string } }).user; onTempPassword({ fno: item.fno, password: item.temporary_password }); setDefaults({ ...defaults, fno: '', full_name: '', platoon: '' }); notify('User account created.'); await onChanged() }
+    } else { setDefaults({ ...defaults, fno: '', full_name: '', platoon: '' }); notify('Personnel record created.'); await onChanged() }
     setBusy(false)
   }
   const importFile = async (file?: File) => {
@@ -765,12 +722,11 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
     const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'import_users', users, force_capacity: forceCapacity } })
     if (invokeError || data?.error) setError(data?.error ?? invokeError?.message ?? 'Import failed.')
     else {
-      const results = (data as { results: { fno: string; ok: boolean; temporary_password?: string; error?: string }[] }).results
+      const results = (data as { results: { fno: string; ok: boolean; error?: string }[] }).results
       const successful = results.filter((item) => item.ok)
-      if (successful.length) downloadCredentials(successful.map((item) => [item.fno, item.temporary_password ?? '']), 'crpf-temporary-passwords.csv')
       const failures = results.filter((item) => !item.ok)
-      if (failures.length) setError(`${successful.length} accounts created; ${failures.length} failed: ${failures.slice(0, 5).map((item) => `${item.fno}: ${item.error}`).join(' · ')}`)
-      else notify(`${successful.length} user accounts created. Temporary passwords downloaded as CSV.`)
+      if (failures.length) setError(`${successful.length} personnel records created; ${failures.length} failed: ${failures.slice(0, 5).map((item) => `${item.fno}: ${item.error}`).join(' · ')}`)
+      else notify(`${successful.length} personnel records created.`)
       await onChanged()
     }
     setBusy(false)
@@ -790,13 +746,6 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
     else { notify(status === 'ACTIVE' ? 'Account activated.' : 'Account deactivated.'); await onChanged() }
     setBusy(false)
   }
-  const reset = async (person: Profile) => {
-    if (!window.confirm(`Issue a temporary password for ${person.fno}?`)) return
-    setBusy(true); const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'reset_password', id: person.id } })
-    if (invokeError || data?.error) setError(data?.error ?? invokeError?.message ?? 'Password reset failed.')
-    else onTempPassword({ fno: (data as { fno: string }).fno, password: (data as { temporary_password: string }).temporary_password })
-    setBusy(false)
-  }
   const unlock = async (person: Profile) => {
     setBusy(true); const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'unlock_user', id: person.id } })
     if (invokeError || data?.error) setError(data?.error ?? invokeError?.message ?? 'Unlock failed.')
@@ -813,10 +762,10 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
   }
   return <><SectionTitle eyebrow="PERSONNEL DIRECTORY" title="User management" description="Create and maintain personnel accounts. The nominal roll is not shown here." right={<button className="button secondary" onClick={() => exportUsers(profiles)}><Icon name="download" /> Export users</button>} />
     <div className="rank-count-grid">{rankCounts.map(({ rank, count }) => <div key={rank}><span>{rank}</span><b>{count}<small> / {policy.posted_strength[rank]}</small></b><div className="rank-count-bar"><i style={{ width: `${policy.posted_strength[rank] ? Math.min(100, count / policy.posted_strength[rank] * 100) : 0}%` }} /></div></div>)}</div>
-    <ErrorText>{error}</ErrorText><div className="user-management-grid"><form onSubmit={createUser} className="panel create-user-panel"><div className="eyebrow">NEW PERSONNEL ACCOUNT</div><h3>Create a user</h3><p>A temporary password is issued and must be changed at first sign in.</p><label>Force Number<input required value={defaults.fno} onChange={(e) => setDefaults({ ...defaults, fno: e.target.value.toUpperCase() })} /></label><label>Full name<input required value={defaults.full_name} onChange={(e) => setDefaults({ ...defaults, full_name: e.target.value })} /></label><div className="form-row"><label>Rank<select value={defaults.rank} onChange={(e) => setDefaults({ ...defaults, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input value={defaults.platoon} onChange={(e) => setDefaults({ ...defaults, platoon: e.target.value })} /></label></div><button className="button primary full" disabled={busy}>Create user and issue password</button>
+    <ErrorText>{error}</ErrorText><div className="user-management-grid"><form onSubmit={createUser} className="panel create-user-panel"><div className="eyebrow">PERSONNEL ROSTER</div><h3>Add personnel details</h3><p>Add or update the personnel roster. Personnel do not need a login account.</p><label>Force Number<input required value={defaults.fno} onChange={(e) => setDefaults({ ...defaults, fno: e.target.value.toUpperCase() })} /></label><label>Full name<input required value={defaults.full_name} onChange={(e) => setDefaults({ ...defaults, full_name: e.target.value })} /></label><div className="form-row"><label>Rank<select value={defaults.rank} onChange={(e) => setDefaults({ ...defaults, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input value={defaults.platoon} onChange={(e) => setDefaults({ ...defaults, platoon: e.target.value })} /></label></div><button className="button primary full" disabled={busy}>Add personnel record</button>
       <div className="csv-import"><div><b>Bulk import CSV</b><small>Required headers: F/No, Rank, Name, Platoon</small></div><label className="button secondary compact-button"><Icon name="download" /> Choose CSV<input type="file" accept=".csv,text/csv" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = '' }} /></label></div></form>
-      <section className="panel directory-panel"><div className="directory-head"><div><div className="eyebrow">ACCOUNT DIRECTORY</div><h3>Personnel accounts <span>{profiles.length}</span></h3></div><div className="directory-controls"><div className="search-field"><Icon name="search" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find F/No, name, rank, platoon…" /></div><select aria-label="Filter by rank" value={rankFilter} onChange={(e) => setRankFilter(e.target.value)}><option value="ALL">All ranks</option>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select><select aria-label="Filter by status" value={userStatusFilter} onChange={(e) => setUserStatusFilter(e.target.value)}><option value="ALL">All statuses</option><option value="PENDING">Pending approval</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="LOCKED">Locked</option><option value="DELETED">Deleted</option></select></div></div>
-        <div className="table-scroll"><table className="directory-table"><thead><tr><th>PERSONNEL</th><th>RANK / PLATOON</th><th>ROLE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{filtered.map((person) => <tr key={person.id} className={person.deleted_at ? 'muted-row' : ''}><td><div className="person-cell"><div className="avatar pale">{person.full_name.slice(0, 1)}</div><div><b>{person.full_name}</b><span>F/No {person.fno}</span></div></div></td><td>{person.rank}<small className="cell-muted">{person.platoon || '—'}</small></td><td><span className={`role-tag ${person.role.toLowerCase()}`}>{person.role}</span></td><td><span className={`status-pill ${person.status.toLowerCase()}`}>{person.deleted_at ? 'DELETED' : person.status}</span></td><td><div className="row-actions">{!person.deleted_at && <><button title="Edit user" onClick={() => openEdit(person)}>Edit</button><button title="Issue temporary password" onClick={() => void reset(person)}>Reset</button>{person.status === 'LOCKED' && <button onClick={() => void unlock(person)}>Unlock</button>}<button onClick={() => void setUserStatus(person, person.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE')}>{person.status === 'ACTIVE' ? 'Disable' : person.status === 'PENDING' ? 'Approve' : 'Enable'}</button><button title="Soft-delete account" onClick={() => void softDelete(person)}>Remove</button></>}</div></td></tr>)}{filtered.length === 0 && <tr><td colSpan={5} className="table-empty">No personnel match this search.</td></tr>}</tbody></table></div>
+      <section className="panel directory-panel"><div className="directory-head"><div><div className="eyebrow">PERSONNEL DIRECTORY</div><h3>Personnel records <span>{profiles.length}</span></h3></div><div className="directory-controls"><div className="search-field"><Icon name="search" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find F/No, name, rank, platoon…" /></div><select aria-label="Filter by rank" value={rankFilter} onChange={(e) => setRankFilter(e.target.value)}><option value="ALL">All ranks</option>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select><select aria-label="Filter by status" value={userStatusFilter} onChange={(e) => setUserStatusFilter(e.target.value)}><option value="ALL">All statuses</option><option value="PENDING">Pending approval</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="LOCKED">Locked</option><option value="DELETED">Deleted</option></select></div></div>
+        <div className="table-scroll"><table className="directory-table"><thead><tr><th>PERSONNEL</th><th>RANK / PLATOON</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{filtered.map((person) => <tr key={person.id} className={person.deleted_at ? 'muted-row' : ''}><td><div className="person-cell"><div className="avatar pale">{person.full_name.slice(0, 1)}</div><div><b>{person.full_name}</b><span>F/No {person.fno}</span></div></div></td><td>{person.rank}<small className="cell-muted">{person.platoon || '—'}</small></td><td><span className={`status-pill ${person.status.toLowerCase()}`}>{person.deleted_at ? 'DELETED' : person.status}</span></td><td><div className="row-actions">{!person.deleted_at && <><button title="Edit user" onClick={() => openEdit(person)}>Edit</button>{person.status === 'LOCKED' && <button onClick={() => void unlock(person)}>Unlock</button>}<button onClick={() => void setUserStatus(person, person.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE')}>{person.status === 'ACTIVE' ? 'Disable' : person.status === 'PENDING' ? 'Approve' : 'Enable'}</button><button title="Soft-delete account" onClick={() => void softDelete(person)}>Remove</button></>}</div></td></tr>)}{filtered.length === 0 && <tr><td colSpan={4} className="table-empty">No personnel match this search.</td></tr>}</tbody></table></div>
       </section></div>
     {editing && <div className="modal-backdrop" role="presentation"><form className="modal-card edit-modal" onSubmit={saveEdit} role="dialog" aria-modal="true"><button type="button" className="modal-close" onClick={() => setEditing(null)}>×</button><div className="eyebrow">PERSONNEL ACCOUNT</div><h2>Edit {editing.fno}</h2><label>Full name<input required value={editForm.full_name} onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })} /></label><div className="form-row"><label>Rank<select value={editForm.rank} onChange={(e) => setEditForm({ ...editForm, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input value={editForm.platoon} onChange={(e) => setEditForm({ ...editForm, platoon: e.target.value })} /></label></div><div className="modal-actions"><button type="button" className="button secondary" onClick={() => setEditing(null)}>Cancel</button><button className="button primary" disabled={busy}>Save changes</button></div></form></div>}
   </>
@@ -840,12 +789,6 @@ function parseCsv(text: string) {
   }
   if (value || row.length) { row.push(value); rows.push(row) }
   return rows.map((cells) => cells.map((cell) => cell.trim()))
-}
-
-function downloadCredentials(rows: string[][], fileName: string) {
-  const content = ['F/No,Temporary Password', ...rows.map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(','))].join('\r\n')
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a'); link.href = url; link.download = fileName; link.click(); URL.revokeObjectURL(url)
 }
 
 function exportUsers(rows: Profile[]) {

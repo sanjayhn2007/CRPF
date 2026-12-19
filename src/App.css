@@ -100,6 +100,76 @@ tbody tr:last-child td { border-bottom: 0; }
 .strength-bar { margin: 8px 0 6px; }
 .strength-bar span,.progress-track span,.balance-track span,.month-track span,.rank-count-bar i { display: block; height: 100%; border-radius: inherit; background: #687b58; transition: width .3s ease; }
 .strength-summary small { color: #a0a49b; font-size: 8px; }
+
+/* Public personnel application (no user account required). */
+.language-toggle { min-height: 36px; padding: 0 14px; border: 1px solid #d8dfd3; border-radius: 8px; background: #fff; color: #174b37; font-weight: 750; cursor: pointer; }
+.language-toggle:hover { background: #f2f6f1; border-color: #a9bcae; }
+.public-portal { min-height: 100vh; background: #f5f7f4; color: #1e3028; }
+.public-header { min-height: 76px; padding: 12px max(22px, calc((100vw - 1160px) / 2)); display: flex; align-items: center; justify-content: space-between; gap: 16px; background: #fff; border-bottom: 1px solid #e3e9e3; }
+.public-brand { display: flex; gap: 12px; align-items: center; text-decoration: none; color: inherit; }
+.public-brand .crpf-logo { width: 48px; height: 48px; }
+.public-brand span, .public-brand small { display: block; }
+.public-brand b { font: 800 12px Manrope,sans-serif; letter-spacing: .6px; }
+.public-brand small { margin-top: 4px; color: #758278; font-size: 9px; letter-spacing: 1px; }
+.public-header-actions { display: flex; align-items: center; gap: 12px; }
+.admin-entry { color: #165b40; font-size: 12px; font-weight: 700; text-decoration: none; padding: 10px 12px; }
+.admin-entry:hover { text-decoration: underline; }
+.public-hero { min-height: 245px; padding: 34px max(22px, calc((100vw - 1160px) / 2)); display: flex; justify-content: space-between; align-items: center; gap: 32px; color: #fff; background: linear-gradient(110deg,#103f35,#17664b 70%,#24714b); }
+.public-hero .eyebrow { color: #e4bd66; }
+.public-hero h1 { margin: 13px 0 10px; font: 800 clamp(28px,4vw,44px)/1.12 Manrope,sans-serif; letter-spacing: -1.5px; }
+.public-hero h1 em { color: #f0c46c; font-style: normal; }
+.public-hero p { max-width: 560px; margin: 0; color: #e0ebe3; font-size: 14px; line-height: 1.65; }
+.public-hero-emblem { width: 112px; height: 112px; object-fit: contain; border: 2px solid #e5b947; border-radius: 20px; background: #3c91c8; }
+.public-form-wrap { width: min(100% - 36px, 960px); margin: 28px auto 36px; padding: 26px 30px; background: #fff; border: 1px solid #e2e8e1; border-radius: 14px; box-shadow: 0 8px 28px #1c38200a; }
+.public-form-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; padding-bottom: 20px; border-bottom: 1px solid #edf0eb; }
+.public-form-heading .eyebrow { color: #19714e; }
+.public-form-heading h2 { margin: 6px 0; font: 800 24px Manrope,sans-serif; letter-spacing: -.5px; }
+.public-form-heading p { margin: 0; max-width: 590px; color: #758078; font-size: 12px; line-height: 1.6; }
+.quota-note { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 12px; border-radius: 8px; background: #f3f7f1; color: #526256; font-size: 10px; white-space: nowrap; }
+.quota-note b { color: #175a40; }
+.public-form { display: grid; gap: 18px; padding-top: 20px; }
+.public-field-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px 18px; }
+.public-form label { display: grid; gap: 7px; color: #39493e; font-size: 11px; font-weight: 700; }
+.public-form input:not([type=checkbox]), .public-form select, .public-form textarea { width: 100%; min-height: 43px; padding: 10px 12px; border: 1px solid #d9e1d8; border-radius: 8px; color: #27382e; background: #fff; font: 400 13px inherit; outline: none; }
+.public-form textarea { resize: vertical; min-height: 88px; }
+.public-form input:focus, .public-form select:focus, .public-form textarea:focus { border-color: #2a8058; box-shadow: 0 0 0 3px #2a80581c; }
+.public-form .public-checkbox { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid #e6ebe4; border-radius: 8px; background: #fafbf9; }
+.public-form .public-checkbox input { width: 17px; height: 17px; accent-color: #176246; }
+.ticket-fields { padding: 14px; background: #f7f9f6; border-radius: 9px; }
+.public-submit { justify-self: start; min-width: 210px; min-height: 44px; background: #176447 !important; }
+.public-privacy { display: flex; align-items: center; gap: 8px; margin: -5px 0 0; color: #77847a; font-size: 10px; line-height: 1.5; }
+.public-privacy .icon { color: #2a8058; }
+.submission-success { padding: 36px 10px 24px; text-align: center; }
+.submission-success .success-mark { width: 50px; height: 50px; margin: auto; display: grid; place-items: center; border-radius: 50%; background: #e9f5e9; color: #1d7548; font-size: 26px; font-weight: 800; }
+.submission-success h2 { margin: 15px 0 6px; font: 800 23px Manrope,sans-serif; }
+.submission-success p { color: #6d7c71; font-size: 12px; line-height: 1.6; }
+.submission-success > strong { display: inline-block; padding: 10px 14px; border: 1px dashed #98b3a0; border-radius: 7px; color: #175b40; font: 700 13px ui-monospace,monospace; overflow-wrap: anywhere; }
+.public-footer { padding: 16px; border-top: 1px solid #e3e9e3; color: #77847a; text-align: center; font-size: 10px; }
+.auth-card-actions { display: flex; justify-content: flex-end; gap: 8px; margin: -18px 0 16px; }
+
+@media (max-width: 700px) {
+  .public-header { min-height: 66px; padding: 10px 16px; }
+  .public-brand .crpf-logo { width: 40px; height: 40px; }
+  .public-brand b { font-size: 10px; }
+  .public-brand small { font-size: 8px; }
+  .public-header-actions { gap: 4px; }
+  .language-toggle { min-height: 34px; padding: 0 10px; }
+  .admin-entry { padding: 8px 5px; font-size: 10px; }
+  .public-hero { min-height: 0; padding: 30px 20px; }
+  .public-hero h1 { font-size: clamp(27px,8vw,36px); }
+  .public-hero p { max-width: 450px; font-size: 12px; }
+  .public-hero-emblem { width: 68px; height: 68px; border-radius: 14px; }
+  .public-form-wrap { width: calc(100% - 24px); margin: 14px auto 24px; padding: 20px 16px; border-radius: 11px; }
+  .public-form-heading { display: grid; gap: 12px; align-items: start; }
+  .public-form-heading h2 { font-size: 21px; }
+  .quota-note { justify-self: start; white-space: normal; }
+  .public-field-grid { grid-template-columns: minmax(0,1fr); gap: 13px; }
+  .public-submit { width: 100%; }
+  .public-form { gap: 15px; }
+  .auth-card-actions { margin-top: -8px; }
+}
+
+.topbar-actions .language-toggle { flex: 0 0 auto; }
 .calendar-icon { width: 36px; height: 36px; border-radius: 9px; background: #f6f2e8; color: #a37a36; display: grid; place-items: center; font: 800 13px Manrope,sans-serif; }
 .milestone { margin-top: 17px; }
 .milestone-copy { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; }

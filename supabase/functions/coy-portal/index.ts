@@ -25,11 +25,6 @@ function cleanFno(value: unknown) {
   return String(value ?? '').trim().toUpperCase()
 }
 
-function makeTempPassword() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'
-  const bytes = crypto.getRandomValues(new Uint8Array(18))
-  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('')
-}
 
 async function getActor(req: Request): Promise<Actor | null> {
   const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '')
@@ -57,7 +52,7 @@ async function createPersonnel(input: UserInput, actor: Actor, forceCapacity = f
   const rank = String(input.rank ?? '').toUpperCase()
   const fullName = String(input.full_name ?? '').trim()
   const platoon = String(input.platoon ?? '').trim()
-  // App-created accounts are always personnel. Admin roles are granted only in Supabase.
+  // Personnel are roster records only. Admin roles are provisioned in Supabase.
   const role = 'USER'
   if (!/^[A-Z0-9-]{1,24}$/.test(fno) || !ranks.has(rank) || fullName.length < 2 || fullName.length > 120 || platoon.length > 40) {
     throw new Error(`Invalid user details for ${fno || 'unknown F/No'}`)
@@ -70,24 +65,13 @@ async function createPersonnel(input: UserInput, actor: Actor, forceCapacity = f
   const current = await countRank(rank)
   if (current >= posted && !forceCapacity) throw new Error(`RANK_CAPACITY:${rank}:${current}:${posted}`)
 
-  const password = makeTempPassword()
-  const email = `${fno.toLowerCase()}@coy.local`
-  const { data: created, error: authError } = await admin.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-    user_metadata: { fno },
-  })
-  if (authError || !created.user) throw authError ?? new Error('Could not create the authentication account')
-  const { error: profileError } = await admin.from('profiles').insert({
-    id: created.user.id, fno, rank, full_name: fullName, platoon, role, status: 'ACTIVE', force_change_password: false,
-  })
-  if (profileError) {
-    await admin.auth.admin.deleteUser(created.user.id)
-    throw profileError
-  }
+  const id = crypto.randomUUID()
+  const { data: created, error: profileError } = await admin.from('profiles').insert({
+    id, fno, rank, full_name: fullName, platoon, role, status: 'ACTIVE', force_change_password: false,
+  }).select('id,fno,rank,full_name,platoon,role,status').single()
+  if (profileError) throw profileError
   await log(actor, 'USER_CREATED', fno, null, { rank, full_name: fullName, platoon, role })
-  return { fno, rank, full_name: fullName, role, temporary_password: password }
+  return created
 }
 
 async function requireAdmin(req: Request) {
@@ -103,13 +87,35 @@ Deno.serve(async (req: Request) => {
     const body = await req.json()
     const op = String(body.op ?? '')
 
+    if (op === 'public_policy') {
+      const { data, error } = await admin.from('leave_policy').select('leave_year,el_quota,cl_quota').eq('id', true).single()
+      if (error || !data) throw error ?? new Error('Leave policy is not configured')
+      return response({ policy: data })
+    }
+
+    if (op === 'submit_guest_leave') {
+      const input = body.application ?? {}
+      const { data: applicationId, error } = await admin.rpc('submit_guest_leave', {
+        p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
+        p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,
+        p_contact: input.contact, p_reason: input.reason ?? '', p_ticket: Boolean(input.govt_ticket),
+        p_ticket_mode: input.ticket_mode ?? null, p_ticket_from: input.ticket_from ?? null,
+        p_ticket_to: input.ticket_to ?? null,
+      })
+      if (error) throw error
+      await log(null, 'GUEST_LEAVE_SUBMITTED', String(input.fno ?? '').toUpperCase(), null, { application_id: applicationId })
+      return response({ application_id: applicationId })
+    }
+
     if (op === 'login') {
       const fno = cleanFno(body.fno)
       if (!/^[A-Z0-9/-]{1,24}$/.test(fno) || typeof body.password !== 'string') return response({ error: 'Enter a valid F/No and password' }, 400)
       const audience = body.audience === 'admin' ? 'admin' : 'user'
+      if (audience !== 'admin') return response({ error: 'Personnel use the leave application form. Only administrators sign in.' }, 403)
       const { data: profile } = await admin.from('profiles').select('id,email,status,failed_login_attempts').eq('fno', fno).maybeSingle()
       if (profile?.status === 'LOCKED' || (profile && profile.failed_login_attempts >= 5)) return response({ error: 'Account locked. Ask the admin to unlock it.' }, 423)
-      const { data: authRecord } = profile ? await admin.auth.admin.getUserById(profile.id) : { data: null }
+      if (profile?.role !== 'ADMIN' || profile.status !== 'ACTIVE') return response({ error: 'Only active administrators can sign in here.' }, 403)
+      const { data: authRecord } = await admin.auth.admin.getUserById(profile.id)
       const loginEmail = profile?.email ?? authRecord?.user?.email ?? `${fno.toLowerCase()}@coy.local`
       const { data, error } = await publicClient.auth.signInWithPassword({ email: loginEmail, password: body.password })
       if (error || !data.session || !data.user) {
@@ -125,9 +131,7 @@ Deno.serve(async (req: Request) => {
         if (activeProfile?.status === 'PENDING') return response({ error: 'Email confirmed. Your account is waiting for Coy admin approval.' }, 403)
         return response({ error: 'This account is inactive. Contact the admin.' }, 403)
       }
-      if ((audience === 'admin' && activeProfile.role !== 'ADMIN') || (audience === 'user' && activeProfile.role !== 'USER')) {
-        return response({ error: audience === 'admin' ? 'This account does not have administrator access.' : 'Administrator accounts must sign in at /admin/login.' }, 403)
-      }
+      if (activeProfile.role !== 'ADMIN') return response({ error: 'Only active administrators can sign in here.' }, 403)
       await admin.rpc('record_successful_login', { p_uid: data.user.id })
       return response({ session: data.session, profile: activeProfile })
     }
@@ -143,72 +147,7 @@ Deno.serve(async (req: Request) => {
       return response({ personnel: personnel ?? [] })
     }
 
-    if (op === 'complete_google_profile') {
-      const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '')
-      if (!token) return response({ error: 'Sign in with Google to continue.' }, 401)
-      const { data: authData, error: authError } = await admin.auth.getUser(token)
-      const user = authData.user
-      const providers = (user?.app_metadata?.providers ?? []) as string[]
-      if (authError || !user || (user.app_metadata?.provider !== 'google' && !providers.includes('google')) || !user.email_confirmed_at) {
-        return response({ error: 'A confirmed Google account is required.' }, 403)
-      }
-      const { data: existingProfile, error: lookupError } = await admin.from('profiles').select('*').eq('id', user.id).maybeSingle()
-      if (lookupError) throw lookupError
-      if (existingProfile) {
-        if (existingProfile.role !== 'USER') return response({ error: 'This account is not eligible for user registration.' }, 403)
-        return response({ profile: existingProfile })
-      }
-      const details = body.profile ?? {}
-      const fno = cleanFno(details.fno)
-      const rank = String(details.rank ?? '').toUpperCase()
-      const fullName = String(details.full_name ?? '').trim()
-      const platoon = String(details.platoon ?? '').trim()
-      if (!/^[A-Z0-9/-]{1,24}$/.test(fno) || !ranks.has(rank) || fullName.length < 2 || fullName.length > 120 || platoon.length > 40) {
-        return response({ error: 'Enter a valid Force Number, rank, and full name.' }, 400)
-      }
-      const { data: duplicate } = await admin.from('profiles').select('id').eq('fno', fno).maybeSingle()
-      if (duplicate) return response({ error: 'That Force Number already has an account. Contact the administrator.' }, 409)
-      const { data: created, error: createError } = await admin.from('profiles').insert({
-        id: user.id, fno, email: user.email, rank, full_name: fullName, platoon, role: 'USER', status: 'ACTIVE', force_change_password: false,
-      }).select('*').single()
-      if (createError) {
-        if (createError.code === '23505') return response({ error: 'That Force Number already has an account. Contact the administrator.' }, 409)
-        throw createError
-      }
-      await log({ id: user.id, fno, role: 'USER', status: 'ACTIVE' }, 'GOOGLE_USER_REGISTERED', fno, null, { rank, full_name: fullName })
-      return response({ profile: created })
-    }
-
-    if (op === 'request_account') {
-      const payload = {
-        full_name: String(body.full_name ?? '').trim().slice(0, 120), fno: cleanFno(body.fno),
-        rank: String(body.rank ?? '').toUpperCase(), platoon: String(body.platoon ?? '').trim().slice(0, 40), contact: String(body.contact ?? '').trim().slice(0, 40),
-      }
-      if (payload.full_name.length < 2 || !/^[A-Z0-9-]{1,24}$/.test(payload.fno) || !ranks.has(payload.rank) || !payload.contact) return response({ error: 'Complete the required fields.' }, 400)
-      const { data: existingProfile } = await admin.from('profiles').select('id').eq('fno', payload.fno).maybeSingle()
-      if (existingProfile) return response({ error: 'An account already exists for this F/No. Contact the command team.' }, 409)
-      const { data: existingRequest } = await admin.from('requests').select('id').eq('request_type', 'ACCOUNT_ACCESS').eq('status', 'OPEN').filter('payload->>fno', 'eq', payload.fno).maybeSingle()
-      if (existingRequest) return response({ error: 'An access request is already open for this F/No.' }, 409)
-      const { error } = await admin.from('requests').insert({ request_type: 'ACCOUNT_ACCESS', profile_id: null, payload, reason: 'Account access request' })
-      if (error) throw error
-      await log(null, 'ACCOUNT_ACCESS_REQUESTED', payload.fno)
-      return response({ ok: true })
-    }
-
-    if (op === 'complete_password_change') {
-      const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '')
-      if (!token || typeof body.password !== 'string' || body.password.length < 12) return response({ error: 'Use a password of at least 12 characters.' }, 400)
-      const { data: authData, error: authError } = await admin.auth.getUser(token)
-      if (authError || !authData.user) return response({ error: 'Sign in again to change your password.' }, 401)
-      const userClient = createClient(projectUrl, publicKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { autoRefreshToken: false, persistSession: false } })
-      const { error: passwordError } = await userClient.auth.updateUser({ password: body.password })
-      if (passwordError) throw passwordError
-      const { error: profileError } = await admin.from('profiles').update({ force_change_password: false, updated_at: new Date().toISOString() }).eq('id', authData.user.id)
-      if (profileError) throw profileError
-      const { data: profile } = await admin.from('profiles').select('id,fno,rank,full_name,platoon,role,status,force_change_password').eq('id', authData.user.id).single()
-      await log({ id: profile.id, fno: profile.fno, role: profile.role, status: profile.status }, 'PASSWORD_CHANGED', profile.fno)
-      return response({ ok: true, profile })
-    }
+    if (op === 'complete_google_profile') return response({ error: 'Personnel accounts are disabled. Submit a leave application without signing in.' }, 410)
 
     const actor = await requireAdmin(req)
 
@@ -220,11 +159,11 @@ Deno.serve(async (req: Request) => {
       const { data: policy } = await admin.from('leave_policy').select('posted_strength').eq('id', true).single()
       const postedTotal = Object.values((policy?.posted_strength ?? {}) as Record<string, number>).reduce((sum, value) => sum + Number(value), 0)
       if (!Array.isArray(body.users) || body.users.length > postedTotal) return response({ error: `CSV must contain at most ${postedTotal} rows.` }, 400)
-      const results: Array<{ fno: string; ok: boolean; temporary_password?: string; error?: string }> = []
+      const results: Array<{ fno: string; ok: boolean; error?: string }> = []
       for (const input of body.users as UserInput[]) {
         try {
           const user = await createPersonnel(input, actor, Boolean(body.force_capacity))
-          results.push({ fno: user.fno, ok: true, temporary_password: user.temporary_password })
+          results.push({ fno: user.fno, ok: true })
         } catch (error) {
           results.push({ fno: cleanFno(input?.fno), ok: false, error: error instanceof Error ? error.message : 'Import failed' })
         }
@@ -255,17 +194,7 @@ Deno.serve(async (req: Request) => {
       await log(actor, action, before.fno, before, patch)
       return response({ ok: true })
     }
-    if (op === 'reset_password') {
-      const id = String(body.id ?? '')
-      const { data: profile, error: profileError } = await admin.from('profiles').select('id,fno,role,status').eq('id', id).single()
-      if (profileError || !profile) throw new Error('User not found')
-      const temporaryPassword = makeTempPassword()
-      const { error } = await admin.auth.admin.updateUserById(id, { password: temporaryPassword })
-      if (error) throw error
-      await admin.from('profiles').update({ force_change_password: false, updated_at: new Date().toISOString() }).eq('id', id)
-      await log(actor, 'PASSWORD_RESET', profile.fno)
-      return response({ temporary_password: temporaryPassword, fno: profile.fno })
-    }
+    if (op === 'reset_password') return response({ error: 'Personnel accounts do not use passwords.' }, 410)
     if (op === 'unlock_user') {
       const id = String(body.id ?? '')
       const { data: before, error: lookupError } = await admin.from('profiles').select('id,fno,status').eq('id', id).single()
