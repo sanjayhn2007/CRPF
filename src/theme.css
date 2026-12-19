@@ -1,0 +1,91 @@
+:root {
+  --olive: #12613f;
+  --olive-dark: #173451;
+  --olive-soft: #e9f3ed;
+  --gold: #df8429;
+  --gold-pale: #fff3e5;
+  --ink: #1c2e3d;
+  --muted: #667786;
+  --line: #dfe6e8;
+  --paper: #fff;
+}
+
+body { color: var(--ink); background: #f4f6f7; }
+.app-shell { position: relative; background: #f4f6f7; }
+.app-shell::before, .auth-screen::before {
+  position: absolute;
+  z-index: 20;
+  inset: 0 0 auto;
+  height: 5px;
+  background: linear-gradient(90deg, #e77824 0 33.33%, #fff 33.33% 66.66%, #16824c 66.66% 100%);
+  content: '';
+}
+.sidebar {
+  top: 5px;
+  height: calc(100vh - 5px);
+  background: linear-gradient(165deg, #142d49, #183d51 70%, #17563f);
+}
+.brand { border-bottom-color: #ffffff2b; }
+.brand strong { color: #fff; letter-spacing: .5px; }
+.brand span { color: #c6d5de; letter-spacing: .55px; }
+.crpf-logo {
+  display: block;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
+  object-fit: contain;
+  border: 2px solid #e0aa4d;
+  border-radius: 12px;
+  background: #438fc6;
+  box-shadow: 0 3px 10px #081d2b33;
+}
+.crpf-logo.large { width: 74px; height: 74px; margin-bottom: 22px; border-radius: 16px; }
+.crpf-logo.inverse { width: 72px; height: 72px; margin-bottom: 26px; border-radius: 16px; }
+.button.primary { background: #146341; }
+.button.primary:hover { background: #0f5134; }
+.button.secondary { color: #17435a; }
+.nav-item { color: #d9e4e8; }
+.nav-item.active { color: #173451; background: #fff; }
+.nav-item:not(.active):hover { background: #ffffff14; }
+.online-dot { background: #48a86b; }
+.main-content { background: #f4f6f7; }
+.topbar { border-top: 5px solid transparent; border-image: linear-gradient(90deg,#e77824 0 33.33%,#fff 33.33% 66.66%,#16824c 66.66% 100%) 1; }
+.topbar h1, .section-title h2, .panel-heading h3, .auth-card h2, .auth-card.centered h1 { color: #173451; }
+.eyebrow { color: #63788a; }
+.metric-card, .panel, .leave-form, .directory-panel, .request-form { border-color: #dfe6e8; }
+.policy-strip { background: linear-gradient(110deg,#173451,#155c42); }
+.auth-screen { position: relative; grid-template-columns: minmax(300px,.9fr) minmax(420px,1.1fr); background: #fff; }
+.auth-aside { background: linear-gradient(148deg,#173451 0%,#1e4550 68%,#175c42 100%); }
+.auth-aside::before { border-color: #ffffff14; }
+.auth-aside::after { border-color: #f2a64a24; }
+.auth-aside .eyebrow { color: #f2c17f; }
+.auth-aside h1 { color: #fff; }
+.auth-aside h1 em { color: #ffbd69; }
+.auth-aside p { color: #d6e1e5; }
+.auth-rule { border-top-color: #ffffff3b; }
+.auth-rule span { color: #ffc273; }
+.auth-rule small { color: #c1d2d9; }
+.auth-main { padding-top: max(38px, 6vh); }
+.auth-copy { color: #677b8b; }
+.auth-card .form-stack input:focus, .auth-card .form-stack select:focus { border-color: #2e815d; box-shadow: 0 0 0 4px #16824c1b; }
+.auth-privacy { color: #71808b; border-top-color: #e5eaec; }
+.auth-privacy .icon { color: #16824c; }
+.auth-divider::before, .auth-divider::after { background: #e1e7e9; }
+.brand-mobile { color: #173451; }
+.brand-mobile .crpf-logo { width: 42px; height: 42px; border-radius: 11px; margin: 0; }
+.admin-access-note b { color: #135f3d; }
+
+@media (max-width: 880px) {
+  .sidebar { top: 5px; height: calc(100vh - 5px); }
+  .brand { padding: 0 0 16px; }
+  .brand .crpf-logo { width: 42px; height: 42px; }
+}
+@media (max-width: 640px) {
+  .sidebar { top: auto; height: auto; }
+  .topbar { border-image: none; border-top: 5px solid transparent; border-image: linear-gradient(90deg,#e77824 0 33.33%,#fff 33.33% 66.66%,#16824c 66.66% 100%) 1; }
+  .auth-screen { grid-template-columns: 1fr; }
+  .auth-main { padding-top: 20px; }
+  .brand-mobile { font-size: 11px; letter-spacing: .4px; }
+  .auth-card { padding-top: 2vh; }
+  .auth-links { flex-wrap: wrap; }
+}

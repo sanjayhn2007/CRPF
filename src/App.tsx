@@ -4,6 +4,7 @@ import type { Session } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import './App.css'
 import './polish.css'
+import './theme.css'
 
 type Role = 'USER' | 'ADMIN'
 type Profile = {
@@ -83,6 +84,10 @@ function Icon({ name }: { name: string }) {
     file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8m-8 4h8',
   }
   return <svg aria-hidden="true" viewBox="0 0 24 24" className="icon"><path d={paths[name] ?? paths.file} /></svg>
+}
+
+function CrpfLogo({ className = '' }: { className?: string }) {
+  return <img className={`crpf-logo ${className}`} src="/crpf-emblem.jpg" alt="Central Reserve Police Force insignia" />
 }
 
 function ErrorText({ children }: { children: string }) {
@@ -299,7 +304,7 @@ function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <a href="#home" className="brand" onClick={(event) => { event.preventDefault(); setTab(isAdmin ? 'overview' : 'apply') }}>
-          <div className="brand-mark">CR</div><div><strong>COY LEAVE</strong><span>COMMAND PORTAL · {policy.leave_year}</span></div>
+          <CrpfLogo /><div><strong>CRPF · COY LEAVE</strong><span>PERSONNEL SERVICES</span></div>
         </a>
         <div className="unit-label"><span className="online-dot" /> SECURE PERSONNEL ACCESS</div>
         <nav className="main-nav" aria-label="Main navigation">
@@ -349,7 +354,7 @@ function PolicyLoadError({ busy, onRetry, onLogout }: { busy: boolean; onRetry: 
 }
 
 function SetupScreen() {
-  return <div className="auth-screen"><div className="auth-card"><div className="brand-mark large">CR</div><div className="eyebrow">COY LEAVE</div><h1>Portal setup required</h1><p>Set the Supabase project URL and publishable key in <code>.env.local</code>, then restart Vite.</p><pre>VITE_SUPABASE_URL=https://your-project.supabase.co<br />VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_…</pre></div></div>
+  return <div className="auth-screen"><div className="auth-card"><CrpfLogo className="large" /><div className="eyebrow">CRPF COY LEAVE</div><h1>Portal setup required</h1><p>Set the Supabase project URL and publishable key in <code>.env.local</code>, then restart Vite.</p><pre>VITE_SUPABASE_URL=https://your-project.supabase.co<br />VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_…</pre></div></div>
 }
 
 function LoginScreen({ portal, onSignedIn, authNotice = '' }: { portal: 'user' | 'admin'; onSignedIn: (session: Session) => Promise<void>; authNotice?: string }) {
@@ -391,10 +396,10 @@ function LoginScreen({ portal, onSignedIn, authNotice = '' }: { portal: 'user' |
     setBusy(false)
   }
   return <div className="auth-screen">
-    <div className="auth-aside"><div className="auth-aside-inner"><div className="brand-mark inverse">CR</div><div className="eyebrow">COMPANY OPERATIONS</div><h1>Leave planning,<br /><em>with command clarity.</em></h1><p>A secure place for personnel to apply and for the Coy command team to review leave against strength.</p>
-      <div className="auth-rule"><span>USER</span><span>ADMIN</span><span>CRPF</span><small>PERSONNEL</small><small>COMMAND</small><small>LEAVE PORTAL</small></div><div className="auth-deco">CRPF</div></div></div>
+    <div className="auth-aside"><div className="auth-aside-inner"><CrpfLogo className="inverse" /><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1>Leave services,<br /><em>with clarity and care.</em></h1><p>A secure digital service for personnel to submit leave applications and for command staff to review them.</p>
+      <div className="auth-rule"><span>PERSONNEL</span><span>COMMAND</span><span>CRPF</span><small>SELF SERVICE</small><small>REVIEW</small><small>LEAVE PORTAL</small></div><div className="auth-deco">CRPF</div></div></div>
     <div className="auth-main"><div className="auth-card">
-      <div className="brand-mobile"><div className="brand-mark">CR</div><strong>COY LEAVE</strong></div>
+      <div className="brand-mobile"><CrpfLogo /><strong>CRPF · COY LEAVE</strong></div>
       {authNotice && <div className="alert alert-error" role="alert">{authNotice}</div>}{notice && <div className="alert alert-success" role="status">{notice}</div>}
       {portal === 'user' && mode === 'signup' ? <><div className="eyebrow">PERSONNEL REGISTRATION</div><h2>Create your account</h2><p className="auth-copy">Sign up with your details, confirm your email, then sign in.</p><form className="form-stack" onSubmit={submitSignup}>
         <label>Full name<input required maxLength={120} value={signup.full_name} onChange={(e) => setSignup({ ...signup, full_name: e.target.value })} /></label>
@@ -423,7 +428,7 @@ function GoogleProfileCompletion({ session, onComplete }: { session: Session; on
     if (invokeError || data?.error || !data?.profile) { setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not finish your profile.')); setBusy(false); return }
     onComplete(data.profile as Profile); setBusy(false)
   }
-  return <div className="auth-screen"><div className="auth-card centered"><div className="brand-mark large">CR</div><div className="eyebrow">PERSONNEL REGISTRATION</div><h1>Complete your profile</h1><p className="auth-copy">Signed in as {session.user.email}. Add your service details to continue.</p><form className="form-stack" onSubmit={submit}>
+  return <div className="auth-screen"><div className="auth-card centered"><CrpfLogo className="large" /><div className="eyebrow">PERSONNEL REGISTRATION</div><h1>Complete your profile</h1><p className="auth-copy">Signed in as {session.user.email}. Add your service details to continue.</p><form className="form-stack" onSubmit={submit}>
     <label>Full name<input required maxLength={120} value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label>
     <div className="form-row"><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label></div>
     <label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Saving profile…' : 'Continue'}</button>
