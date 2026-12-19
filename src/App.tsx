@@ -137,6 +137,7 @@ function App() {
       await supabase.auth.signOut()
       return
     }
+    setTab(data.role === 'ADMIN' ? 'overview' : 'apply')
     if (data.role === 'ADMIN' && !isAdminRoute) window.history.replaceState(null, '', '/admin/login')
     if (data.role !== 'ADMIN' && isAdminRoute) {
       setProfile(null)
@@ -204,7 +205,7 @@ function App() {
     setLoadError('')
     const [leaveRes, requestRes, profilesRes, auditRes, policyRes] = await Promise.all([
       supabase.from('leave_applications').select('*').order('created_at', { ascending: false }).limit(500),
-      supabase.from('requests').select('*,profile:profiles(fno,full_name,rank)').order('created_at', { ascending: false }).limit(500),
+      profile.role === 'ADMIN' ? supabase.from('requests').select('*,profile:profiles(fno,full_name,rank)').order('created_at', { ascending: false }).limit(500) : Promise.resolve({ data: [], error: null }),
       profile.role === 'ADMIN' ? supabase.from('profiles').select('*').order('rank').order('fno').limit(250) : Promise.resolve({ data: [], error: null }),
       profile.role === 'ADMIN' ? supabase.from('audit_log').select('*').order('at', { ascending: false }).limit(200) : Promise.resolve({ data: [], error: null }),
       supabase.from('leave_policy').select('*').eq('id', true).single(),
@@ -249,17 +250,13 @@ function App() {
 
   const isAdmin = profile.role === 'ADMIN'
   const openRequests = requests.filter((item) => item.status === 'OPEN').length
-  const myOpenRequests = requests.filter((item) => item.profile_id === profile.id && ['OPEN', 'REPLIED'].includes(item.status)).length
   const navItems: { id: Tab; label: string; icon: string; badge?: number }[] = isAdmin
     ? [
         { id: 'overview', label: 'Ops & leave matrix', icon: 'grid' }, { id: 'sanction', label: 'OC sanction desk', icon: 'clock' },
         { id: 'inbox', label: 'Requests inbox', icon: 'inbox', badge: openRequests }, { id: 'users', label: 'User management', icon: 'users' },
         { id: 'audit', label: 'Audit log', icon: 'shield' },
       ]
-    : [
-        { id: 'apply', label: 'Apply leave', icon: 'plus' }, { id: 'status', label: 'My status & balance', icon: 'clock' },
-        { id: 'my-requests', label: 'My requests', icon: 'inbox', badge: myOpenRequests },
-      ]
+    : [{ id: 'apply', label: 'Apply leave', icon: 'plus' }]
 
   return (
     <div className="app-shell">
@@ -285,7 +282,7 @@ function App() {
           <div className="topbar-actions"><label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`2027-${String(index + 1).padStart(2, '0')}`}>{label} 2027</option>)}</select></label>
             <div className="top-user"><span className="online-dot" /><span>{profile.role}</span></div></div>
         </header>
-        {loadError && <div className="page-pad"><ErrorText>{loadError}</ErrorText></div>}
+        {loadError && isAdmin && <div className="page-pad"><ErrorText>{loadError}</ErrorText></div>}
         <div className="page-pad">
           {tab === 'overview' && isAdmin && <Overview profile={profile} profiles={profiles} leaves={leaves} month={month} policy={policy} onExport={() => exportCsv(leaves, 'crpf-applications-2027.csv')} />}
           {tab === 'apply' && !isAdmin && <ApplyLeave profile={profile} leaves={leaves} policy={policy} notify={announce} onSubmitted={refreshData} />}
