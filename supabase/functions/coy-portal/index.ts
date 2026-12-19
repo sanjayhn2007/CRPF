@@ -131,6 +131,17 @@ Deno.serve(async (req: Request) => {
       return response({ session: data.session, profile: activeProfile })
     }
 
+    if (op === 'personnel_directory') {
+      const actor = await getActor(req)
+      if (!actor) return response({ error: 'Sign in with an active personnel account to view the directory.' }, 401)
+      const { data: personnel, error: directoryError } = await admin.from('profiles')
+        .select('id,fno,rank,full_name,platoon')
+        .eq('role', 'USER').eq('status', 'ACTIVE').is('deleted_at', null)
+        .order('rank').order('fno').limit(250)
+      if (directoryError) throw directoryError
+      return response({ personnel: personnel ?? [] })
+    }
+
     if (op === 'complete_google_profile') {
       const token = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '')
       if (!token) return response({ error: 'Sign in with Google to continue.' }, 401)

@@ -9,6 +9,7 @@ type Profile = {
   id: string; fno: string; email?: string | null; rank: string; full_name: string; platoon: string; role: Role; status: string
   base_el_used: number; base_cl_used: number; base_pre_june_days: number; force_change_password: boolean; failed_login_attempts: number; deleted_at?: string | null
 }
+type PersonnelEntry = Pick<Profile, 'id' | 'fno' | 'rank' | 'full_name' | 'platoon'>
 type Leave = {
   id: string; profile_id: string; fno: string; rank: string; full_name: string; platoon: string; leave_type: string
   start_date: string; end_date: string; days: number; el_days: number; cl_days: number; govt_ticket: boolean
@@ -25,7 +26,7 @@ type LeavePolicy = {
   pre_june_seat_cap: number; post_june_seat_cap: number
   posted_strength: Record<string, number>; minimum_present: Record<string, number>
 }
-type Tab = 'overview' | 'apply' | 'status' | 'my-requests' | 'sanction' | 'inbox' | 'users' | 'audit'
+type Tab = 'overview' | 'apply' | 'status' | 'personnel' | 'my-requests' | 'sanction' | 'inbox' | 'users' | 'audit'
 
 async function functionErrorMessage(error: unknown, fallback: string) {
   if (error && typeof error === 'object' && 'context' in error) {
@@ -93,6 +94,9 @@ function App() {
   const [leaves, setLeaves] = useState<Leave[]>([])
   const [requests, setRequests] = useState<RequestRow[]>([])
   const [profiles, setProfiles] = useState<Profile[]>([])
+  const [personnel, setPersonnel] = useState<PersonnelEntry[]>([])
+  const [personnelLoading, setPersonnelLoading] = useState(false)
+  const [personnelError, setPersonnelError] = useState('')
   const [policy, setPolicy] = useState<LeavePolicy | null>(null)
   const [audit, setAudit] = useState<Record<string, unknown>[]>([])
   const [toast, setToast] = useState('')
@@ -235,6 +239,19 @@ function App() {
     await loadProfile(next)
   }
 
+  const loadPersonnel = useCallback(async () => {
+    if (!supabase || !session || profile?.status !== 'ACTIVE') return
+    setPersonnelLoading(true)
+    setPersonnelError('')
+    const { data, error } = await supabase.functions.invoke('coy-portal', { body: { op: 'personnel_directory' } })
+    if (error || data?.error || !Array.isArray(data?.personnel)) {
+      setPersonnelError(data?.error ?? await functionErrorMessage(error, 'Could not load the personnel directory.'))
+    } else {
+      setPersonnel(data.personnel as PersonnelEntry[])
+    }
+    setPersonnelLoading(false)
+  }, [session, profile])
+
   const onGoogleProfileComplete = async (nextProfile: Profile) => {
     setProfile(nextProfile)
     setNeedsGoogleProfile(false)
@@ -256,7 +273,11 @@ function App() {
         { id: 'inbox', label: 'Requests inbox', icon: 'inbox', badge: openRequests }, { id: 'users', label: 'User management', icon: 'users' },
         { id: 'audit', label: 'Audit log', icon: 'shield' },
       ]
-    : [{ id: 'apply', label: 'Apply leave', icon: 'plus' }]
+    : [
+        { id: 'apply', label: 'Leave application', icon: 'plus' },
+        { id: 'status', label: 'My applications', icon: 'file' },
+        { id: 'personnel', label: 'Personnel directory', icon: 'users' },
+      ]
 
   return (
     <div className="app-shell">
@@ -266,7 +287,7 @@ function App() {
         </a>
         <div className="unit-label"><span className="online-dot" /> SECURE PERSONNEL ACCESS</div>
         <nav className="main-nav" aria-label="Main navigation">
-          {navItems.map((item) => <button key={item.id} className={`nav-item ${tab === item.id ? 'active' : ''}`} onClick={() => setTab(item.id)}>
+          {navItems.map((item) => <button key={item.id} className={`nav-item ${tab === item.id ? 'active' : ''}`} onClick={() => { setTab(item.id); if (item.id === 'personnel') void loadPersonnel() }}>
             <Icon name={item.icon} /><span>{item.label}</span>{item.badge ? <b className="nav-badge">{item.badge}</b> : null}
           </button>)}
         </nav>
@@ -287,6 +308,7 @@ function App() {
           {tab === 'overview' && isAdmin && <Overview profile={profile} profiles={profiles} leaves={leaves} month={month} policy={policy} onExport={() => exportCsv(leaves, 'crpf-applications-2027.csv')} />}
           {tab === 'apply' && !isAdmin && <ApplyLeave profile={profile} leaves={leaves} policy={policy} notify={announce} onSubmitted={refreshData} />}
           {tab === 'status' && !isAdmin && <MyStatus profile={profile} leaves={leaves} policy={policy} onChanged={refreshData} />}
+          {tab === 'personnel' && !isAdmin && <PersonnelDirectory rows={personnel} loading={personnelLoading} error={personnelError} onRetry={() => void loadPersonnel()} />}
           {tab === 'my-requests' && !isAdmin && <RequestsPage profile={profile} requests={requests.filter((item) => item.profile_id === profile.id)} leaves={leaves.filter((item) => item.profile_id === profile.id)} notify={announce} onChanged={refreshData} />}
           {tab === 'sanction' && isAdmin && <SanctionDesk leaves={leaves} profiles={profiles} month={month} policy={policy} statusFilter={statusFilter} setStatusFilter={setStatusFilter} notify={announce} onChanged={refreshData} />}
           {tab === 'inbox' && isAdmin && <RequestsInbox requests={requests.filter((item) => ['OPEN', 'REPLIED'].includes(item.status))} notify={announce} onChanged={refreshData} onTempPassword={setPasswordResetFor} />}
@@ -536,6 +558,22 @@ function MyStatus({ profile, leaves, policy, onChanged }: { profile: Profile; le
     <div className="milestone-status panel"><div><div className="eyebrow">2027 LEAVE PROGRESS</div><h3>Quota milestones</h3><p>Only sanctioned E/L and C/L count toward the early-year and annual targets. R/H, medical and special leave do not consume E/L or C/L.</p></div><div className="status-milestones"><div className="status-milestone"><div><span>By {niceDate(policy.early_cutoff)}</span><b>{Math.min(policy.pre_june_target, Math.floor(preJune))} / {policy.pre_june_target} days</b></div><div className="progress-track"><span style={{ width: `${Math.min(100, preJune / policy.pre_june_target * 100)}%` }} /></div></div><div className="status-milestone"><div><span>By 31 December</span><b>{completion}% · {balance.total} / {targetTotal} days</b></div><div className="progress-track gold"><span style={{ width: `${completion}%` }} /></div></div></div></div>
     <SectionTitle eyebrow="PERSONAL RECORD" title="Application history" description={`${own.length} application${own.length === 1 ? '' : 's'} on your account.`} />
     <LeaveList leaves={own} ownerView onRefresh={onChanged} /></>
+}
+
+function PersonnelDirectory({ rows, loading, error, onRetry }: { rows: PersonnelEntry[]; loading: boolean; error: string; onRetry: () => void }) {
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const filtered = rows.filter((person) => [person.fno, person.rank, person.full_name, person.platoon].some((value) => value.toLowerCase().includes(query)))
+  return <>
+    <SectionTitle eyebrow="CRPF PERSONNEL" title="Personnel directory" description="Search active commando accounts by Force Number, name, rank, or platoon." />
+    <section className="panel directory-panel">
+      <div className="directory-head"><div><div className="eyebrow">ACTIVE PERSONNEL</div><h3>{rows.length} commando{rows.length === 1 ? '' : 's'}</h3></div>
+        <div className="directory-controls"><label className="search-field"><Icon name="search" /><input aria-label="Search personnel" placeholder="Search personnel…" value={search} onChange={(event) => setSearch(event.target.value)} /></label></div>
+      </div>
+      {error && <div className="directory-error"><ErrorText>{error}</ErrorText><button className="button secondary" onClick={onRetry} disabled={loading}>{loading ? 'Loading…' : 'Retry'}</button></div>}
+      {loading ? <div className="loading-line"><span className="loader small" /> Loading personnel directory</div> : filtered.length ? <div className="table-scroll"><table><thead><tr><th>Force Number</th><th>Rank</th><th>Name</th><th>Platoon</th></tr></thead><tbody>{filtered.map((person) => <tr key={person.id}><td><b>{person.fno}</b></td><td>{person.rank}</td><td>{person.full_name}</td><td>{person.platoon || '—'}</td></tr>)}</tbody></table></div> : <div className="empty-state"><div className="empty-icon"><Icon name="users" /></div><h3>{rows.length ? 'No personnel match' : 'No active personnel yet'}</h3><p>{rows.length ? 'Try a different name, Force Number, rank, or platoon.' : 'Active commando accounts will appear here.'}</p></div>}
+    </section>
+  </>
 }
 
 function LeaveList({ leaves, ownerView = false, onRefresh }: { leaves: Leave[]; ownerView?: boolean; onRefresh: () => Promise<void> }) {
