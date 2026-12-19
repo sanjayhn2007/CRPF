@@ -2,7 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.120.1'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-bootstrap-token, x-client-info',
+  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
 const projectUrl = Deno.env.get('SUPABASE_URL')!
@@ -14,7 +14,7 @@ const admin = createClient(projectUrl, secretKey, { auth: { autoRefreshToken: fa
 const publicClient = createClient(projectUrl, publicKey, { auth: { autoRefreshToken: false, persistSession: false } })
 const ranks = new Set(['INSP', 'SI', 'ASI', 'HC', 'CT'])
 
-type UserInput = { fno: string; rank: string; full_name: string; platoon?: string; role?: 'USER' | 'ADMIN' }
+type UserInput = { fno: string; rank: string; full_name: string; platoon?: string }
 type Actor = { id: string; fno: string; role: string; status: string }
 
 function response(body: unknown, status = 200) {
@@ -57,7 +57,8 @@ async function createPersonnel(input: UserInput, actor: Actor, forceCapacity = f
   const rank = String(input.rank ?? '').toUpperCase()
   const fullName = String(input.full_name ?? '').trim()
   const platoon = String(input.platoon ?? '').trim()
-  const role = input.role === 'ADMIN' ? 'ADMIN' : 'USER'
+  // App-created accounts are always personnel. Admin roles are granted only in Supabase.
+  const role = 'USER'
   if (!/^[A-Z0-9-]{1,24}$/.test(fno) || !ranks.has(rank) || fullName.length < 2 || fullName.length > 120 || platoon.length > 40) {
     throw new Error(`Invalid user details for ${fno || 'unknown F/No'}`)
   }
@@ -178,25 +179,6 @@ Deno.serve(async (req: Request) => {
       return response({ profile: created })
     }
 
-    if (op === 'bootstrap_admin') {
-      const supplied = req.headers.get('x-bootstrap-token')
-      if (!supplied) return response({ error: 'First-admin bootstrap token is required.' }, 403)
-      const fno = cleanFno(body.fno)
-      const rank = String(body.rank ?? '').toUpperCase()
-      const fullName = String(body.full_name ?? '').trim()
-      if (!/^[A-Z0-9-]{1,24}$/.test(fno) || !ranks.has(rank) || fullName.length < 2 || typeof body.password !== 'string' || body.password.length < 12) return response({ error: 'Use a valid F/No, rank, name, and password of at least 12 characters.' }, 400)
-      const { count } = await admin.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'ADMIN').eq('status', 'ACTIVE').is('deleted_at', null)
-      if ((count ?? 0) > 0) return response({ error: 'An active admin already exists.' }, 409)
-      const { data: created, error: authError } = await admin.auth.admin.createUser({ email: `${fno.toLowerCase()}@coy.local`, password: body.password, email_confirm: true, user_metadata: { fno } })
-      if (authError || !created.user) throw authError ?? new Error('Could not create the first admin account')
-      const { data: consumed, error: tokenError } = await admin.rpc('consume_bootstrap_token', { p_token: supplied })
-      if (tokenError || !consumed) { await admin.auth.admin.deleteUser(created.user.id); return response({ error: 'Bootstrap token is invalid or has already been used.' }, 403) }
-      const { error: profileError } = await admin.rpc('bootstrap_admin_profile', { p_uid: created.user.id, p_fno: fno, p_rank: rank, p_name: fullName, p_platoon: String(body.platoon ?? '') })
-      if (profileError) { await admin.auth.admin.deleteUser(created.user.id); throw profileError }
-      await log(null, 'FIRST_ADMIN_CREATED', fno, null, { rank, full_name: fullName })
-      return response({ ok: true, message: 'First admin created. Sign in, then set a new password.' })
-    }
-
     if (op === 'request_account') {
       const payload = {
         full_name: String(body.full_name ?? '').trim().slice(0, 120), fno: cleanFno(body.fno),
@@ -253,20 +235,23 @@ Deno.serve(async (req: Request) => {
       const id = String(body.id ?? '')
       const { data: before, error: lookupError } = await admin.from('profiles').select('id,fno,rank,full_name,platoon,role,status,deleted_at').eq('id', id).single()
       if (lookupError || !before) throw new Error('User not found')
-      const role = body.role === 'ADMIN' ? 'ADMIN' : 'USER'
+      if (body.role !== undefined && body.role !== before.role) {
+        return response({ error: 'Administrator roles can only be approved in the Supabase Dashboard.' }, 403)
+      }
+      const role = before.role
       const status = ['ACTIVE', 'INACTIVE', 'PENDING'].includes(body.status) ? body.status : before.status
       if (before.role === 'ADMIN' && before.status === 'ACTIVE' && (role !== 'ADMIN' || status !== 'ACTIVE')) {
         const { count } = await admin.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'ADMIN').eq('status', 'ACTIVE').is('deleted_at', null)
         if ((count ?? 0) <= 1) return response({ error: 'The last active admin cannot be demoted or deactivated.' }, 409)
       }
-      const patch: Record<string, string> = { role, status, updated_at: new Date().toISOString() }
+      const patch: Record<string, string> = { status, updated_at: new Date().toISOString() }
       if (body.soft_delete === true) { patch.status = 'INACTIVE'; patch.deleted_at = new Date().toISOString() }
       if (body.rank) patch.rank = String(body.rank).toUpperCase()
       if (body.full_name) patch.full_name = String(body.full_name).trim().slice(0, 120)
       if (body.platoon !== undefined) patch.platoon = String(body.platoon).trim().slice(0, 40)
       const { error } = await admin.from('profiles').update(patch).eq('id', id)
       if (error) throw error
-      const action = body.soft_delete === true ? 'USER_SOFT_DELETED' : before.status === 'ACTIVE' && patch.status === 'INACTIVE' ? 'USER_DISABLED' : before.role !== role ? 'USER_ROLE_CHANGED' : 'USER_UPDATED'
+      const action = body.soft_delete === true ? 'USER_SOFT_DELETED' : before.status === 'ACTIVE' && patch.status === 'INACTIVE' ? 'USER_DISABLED' : 'USER_UPDATED'
       await log(actor, action, before.fno, before, patch)
       return response({ ok: true })
     }

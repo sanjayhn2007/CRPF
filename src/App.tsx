@@ -106,7 +106,7 @@ function App() {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('PENDING')
   const [passwordResetFor, setPasswordResetFor] = useState<{ fno: string; password: string } | null>(null)
-  const [createDefaults, setCreateDefaults] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '', role: 'USER' })
+  const [createDefaults, setCreateDefaults] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '' })
   const lastAction = useRef(0)
 
   const announce = useCallback((message: string) => {
@@ -234,6 +234,12 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [refreshData])
 
+  useEffect(() => {
+    if (!session || profile?.role !== 'ADMIN') return
+    const timer = window.setInterval(() => { void refreshData() }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [session, profile?.role, refreshData])
+
   const onSignedIn = async (next: Session) => {
     setSession(next)
     lastAction.current = Date.now()
@@ -268,16 +274,16 @@ function App() {
 
   const isAdmin = profile.role === 'ADMIN'
   const openRequests = requests.filter((item) => item.status === 'OPEN').length
-  const navItems: { id: Tab; label: string; icon: string; badge?: number }[] = isAdmin
+  const navItems: { id: Tab; label: string; mobileLabel: string; icon: string; badge?: number }[] = isAdmin
     ? [
-        { id: 'overview', label: 'Ops & leave matrix', icon: 'grid' }, { id: 'sanction', label: 'OC sanction desk', icon: 'clock' },
-        { id: 'inbox', label: 'Requests inbox', icon: 'inbox', badge: openRequests }, { id: 'users', label: 'User management', icon: 'users' },
-        { id: 'audit', label: 'Audit log', icon: 'shield' },
+        { id: 'overview', label: 'Overview', mobileLabel: 'Home', icon: 'grid' }, { id: 'sanction', label: 'Leave approvals', mobileLabel: 'Approvals', icon: 'clock' },
+        { id: 'inbox', label: 'Requests', mobileLabel: 'Requests', icon: 'inbox', badge: openRequests }, { id: 'users', label: 'Personnel', mobileLabel: 'People', icon: 'users' },
+        { id: 'audit', label: 'Audit log', mobileLabel: 'Audit', icon: 'shield' },
       ]
     : [
-        { id: 'apply', label: 'Leave application', icon: 'plus' },
-        { id: 'status', label: 'My applications', icon: 'file' },
-        { id: 'personnel', label: 'Personnel directory', icon: 'users' },
+        { id: 'apply', label: 'Leave application', mobileLabel: 'Apply', icon: 'plus' },
+        { id: 'status', label: 'My applications', mobileLabel: 'My leave', icon: 'file' },
+        { id: 'personnel', label: 'Personnel directory', mobileLabel: 'People', icon: 'users' },
       ]
 
   return (
@@ -288,8 +294,8 @@ function App() {
         </a>
         <div className="unit-label"><span className="online-dot" /> SECURE PERSONNEL ACCESS</div>
         <nav className="main-nav" aria-label="Main navigation">
-          {navItems.map((item) => <button key={item.id} className={`nav-item ${tab === item.id ? 'active' : ''}`} onClick={() => { setTab(item.id); if (item.id === 'personnel') void loadPersonnel() }}>
-            <Icon name={item.icon} /><span>{item.label}</span>{item.badge ? <b className="nav-badge">{item.badge}</b> : null}
+          {navItems.map((item) => <button key={item.id} aria-label={item.label} className={`nav-item ${tab === item.id ? 'active' : ''}`} onClick={() => { setTab(item.id); if (item.id === 'personnel') void loadPersonnel() }}>
+            <Icon name={item.icon} /><span className="nav-label">{item.label}</span><span className="nav-mobile-label" aria-hidden="true">{item.mobileLabel}</span>{item.badge ? <b className="nav-badge">{item.badge}</b> : null}
           </button>)}
         </nav>
         <div className="sidebar-bottom">
@@ -301,7 +307,7 @@ function App() {
       <main className="main-content">
         <header className="topbar">
           <div><div className="eyebrow">{isAdmin ? 'COMMAND · ADMINISTRATOR' : 'CRPF PERSONNEL · SELF SERVICE'}</div><h1>{navItems.find((item) => item.id === tab)?.label ?? 'Coy leave portal'}</h1></div>
-          <div className="topbar-actions">{isAdmin && <label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`2027-${String(index + 1).padStart(2, '0')}`}>{label} 2027</option>)}</select></label>}
+          <div className="topbar-actions">{isAdmin && <><button className="button secondary admin-refresh" aria-label="Refresh portal data" title="Refresh portal data" onClick={() => void refreshData()} disabled={loading}><span className="refresh-full">{loading ? 'Refreshing…' : 'Refresh'}</span><span className="refresh-compact" aria-hidden="true">↻</span></button><label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`2027-${String(index + 1).padStart(2, '0')}`}>{label} 2027</option>)}</select></label></>}
             <div className="top-user"><span className="online-dot" /><span>{profile.role === 'ADMIN' ? 'COMMAND ADMIN' : 'ACTIVE PERSONNEL'}</span></div></div>
         </header>
         {loadError && isAdmin && <div className="page-pad"><ErrorText>{loadError}</ErrorText></div>}
@@ -386,12 +392,12 @@ function LoginScreen({ portal, onSignedIn, authNotice = '' }: { portal: 'user' |
         <div className="form-row"><label>Force Number<input required maxLength={24} value={signup.fno} onChange={(e) => setSignup({ ...signup, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={signup.rank} onChange={(e) => setSignup({ ...signup, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label></div>
         <label>Platoon<input maxLength={40} value={signup.platoon} onChange={(e) => setSignup({ ...signup, platoon: e.target.value })} /></label><label>Email address<input required type="email" autoComplete="email" value={signup.email} onChange={(e) => setSignup({ ...signup, email: e.target.value })} /></label>
         <label>Password<input required minLength={12} type="password" autoComplete="new-password" value={signup.password} onChange={(e) => setSignup({ ...signup, password: e.target.value })} /><small>At least 12 characters.</small></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Creating account…' : 'Sign up'}<Icon name="arrow" /></button><div className="auth-divider">or</div><button type="button" className="button secondary full" disabled={busy} onClick={() => void signInWithGoogle()}>Continue with Google</button></form>
-        <div className="auth-links"><button className="text-button" onClick={() => { setMode('login'); setError(''); setNotice('') }}>Already have an account? Sign in</button></div>
-      </> : <><div className="eyebrow">{portal === 'admin' ? 'ADMINISTRATOR ACCESS' : 'SECURE ACCESS'}</div><h2>{portal === 'admin' ? 'Admin sign in' : 'Welcome back'}</h2><p className="auth-copy">Sign in with your Force Number and password.</p><form onSubmit={signIn} className="form-stack">
+        <div className="auth-links"><button className="text-button" onClick={() => { setMode('login'); setError(''); setNotice('') }}>Already have an account? Sign in</button><a className="text-button" href="/admin/login">Administrator sign in</a></div>
+      </> : <><div className="eyebrow">{portal === 'admin' ? 'ADMINISTRATOR ACCESS' : 'SECURE ACCESS'}</div><h2>{portal === 'admin' ? 'Admin sign in' : 'Welcome back'}</h2><p className="auth-copy">Sign in with your Force Number and password.</p>{portal === 'admin' && <p className="admin-access-note">Only accounts marked <b>ADMIN</b> and <b>ACTIVE</b> in Supabase can sign in here.</p>}<form onSubmit={signIn} className="form-stack">
         <label>Force Number<div className="input-icon"><span>F/No</span><input required autoFocus autoComplete="username" value={fno} onChange={(e) => setFno(e.target.value.toUpperCase())} placeholder="Enter your F/No" /></div></label>
         <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" /></label>
         <ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<Icon name="arrow" /></button><div className="auth-divider">or</div><button type="button" className="button secondary full" disabled={busy} onClick={() => void signInWithGoogle()}>Continue with Google</button></form>
-        {portal === 'user' && <div className="auth-links"><button className="text-button" onClick={() => { setMode('signup'); setError(''); setNotice('') }}>Create a user account</button></div>}
+        {portal === 'user' && <div className="auth-links"><button className="text-button" onClick={() => { setMode('signup'); setError(''); setNotice('') }}>Create a user account</button><a className="text-button" href="/admin/login">Administrator sign in</a></div>}
       </>}
       <div className="auth-privacy"><Icon name="shield" /> Your access and administrative actions are logged securely.</div>
     </div></div>
@@ -683,13 +689,13 @@ function RequestPayload({ payload }: { payload: Record<string, string | number |
   return entries.length ? <div className="payload-list">{entries.map(([key, value]) => <div key={key}><span>{key.replaceAll('_', ' ')}</span><b>{String(value)}</b></div>)}</div> : null
 }
 
-type UserForm = { fno: string; rank: string; full_name: string; platoon: string; role: Role }
+type UserForm = { fno: string; rank: string; full_name: string; platoon: string }
 
 function UserManagement({ profiles, policy, search, setSearch, defaults, setDefaults, notify, onChanged, onTempPassword }: {
   profiles: Profile[]; policy: LeavePolicy; search: string; setSearch: (value: string) => void; defaults: UserForm; setDefaults: (value: UserForm) => void
   notify: (message: string) => void; onChanged: () => Promise<void>; onTempPassword: (value: { fno: string; password: string }) => void
 }) {
-  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [editing, setEditing] = useState<Profile | null>(null); const [editForm, setEditForm] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '', role: 'USER' })
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [editing, setEditing] = useState<Profile | null>(null); const [editForm, setEditForm] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '' })
   const [rankFilter, setRankFilter] = useState('ALL'); const [userStatusFilter, setUserStatusFilter] = useState('ALL')
   const live = profiles.filter((person) => !person.deleted_at)
   const rankCounts = ranks.map((rank) => ({ rank, count: live.filter((person) => person.rank === rank && person.status !== 'INACTIVE').length }))
@@ -718,7 +724,7 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
     const at = (name: string) => header.findIndex((value) => value === name)
     const indexes = { fno: at('fno'), rank: at('rank'), full_name: at('name'), platoon: at('platoon') }
     if (Object.values(indexes).some((index) => index < 0)) { setError('CSV needs F/No, Rank, Name and Platoon columns.'); return }
-    const users = rows.slice(1).filter((row) => row.some((cell) => cell.trim())).map((row) => ({ fno: row[indexes.fno], rank: row[indexes.rank], full_name: row[indexes.full_name], platoon: row[indexes.platoon], role: 'USER' as const }))
+    const users = rows.slice(1).filter((row) => row.some((cell) => cell.trim())).map((row) => ({ fno: row[indexes.fno], rank: row[indexes.rank], full_name: row[indexes.full_name], platoon: row[indexes.platoon] }))
     const postedTotal = Object.values(policy.posted_strength).reduce((sum, value) => sum + value, 0)
     if (users.length > postedTotal) { setError(`Import is limited to ${postedTotal} rows.`); return }
     const seen = new Set<string>(); const duplicates = users.filter((user) => { const id = user.fno.trim().toUpperCase(); if (seen.has(id)) return true; seen.add(id); return false })
@@ -741,7 +747,7 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
     }
     setBusy(false)
   }
-  const openEdit = (person: Profile) => { setEditing(person); setEditForm({ fno: person.fno, rank: person.rank, full_name: person.full_name, platoon: person.platoon, role: person.role }) }
+  const openEdit = (person: Profile) => { setEditing(person); setEditForm({ fno: person.fno, rank: person.rank, full_name: person.full_name, platoon: person.platoon }) }
   const saveEdit = async (event: FormEvent) => {
     event.preventDefault(); if (!editing) return; setBusy(true); setError('')
     const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'update_user', id: editing.id, ...editForm, status: editing.status } })
@@ -751,7 +757,7 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
   }
   const setUserStatus = async (person: Profile, status: string) => {
     setBusy(true); setError('')
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'update_user', id: person.id, role: person.role, status } })
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'update_user', id: person.id, status } })
     if (invokeError || data?.error) setError(data?.error ?? invokeError?.message ?? 'Account update failed.')
     else { notify(status === 'ACTIVE' ? 'Account activated.' : 'Account deactivated.'); await onChanged() }
     setBusy(false)
@@ -772,19 +778,19 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
   const softDelete = async (person: Profile) => {
     if (!window.confirm(`Soft-delete ${person.fno}? Their existing applications and audit history will remain.`)) return
     setBusy(true); setError('')
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'update_user', id: person.id, role: person.role, status: 'INACTIVE', soft_delete: true } })
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'update_user', id: person.id, status: 'INACTIVE', soft_delete: true } })
     if (invokeError || data?.error) setError(data?.error ?? invokeError?.message ?? 'Could not delete account.')
     else { notify('Account soft-deleted. Existing history is retained.'); await onChanged() }
     setBusy(false)
   }
   return <><SectionTitle eyebrow="PERSONNEL DIRECTORY" title="User management" description="Create and maintain personnel accounts. The nominal roll is not shown here." right={<button className="button secondary" onClick={() => exportUsers(profiles)}><Icon name="download" /> Export users</button>} />
     <div className="rank-count-grid">{rankCounts.map(({ rank, count }) => <div key={rank}><span>{rank}</span><b>{count}<small> / {policy.posted_strength[rank]}</small></b><div className="rank-count-bar"><i style={{ width: `${Math.min(100, count / policy.posted_strength[rank] * 100)}%` }} /></div></div>)}</div>
-    <ErrorText>{error}</ErrorText><div className="user-management-grid"><form onSubmit={createUser} className="panel create-user-panel"><div className="eyebrow">NEW PERSONNEL ACCOUNT</div><h3>Create a user</h3><p>A temporary password is issued and must be changed at first sign in.</p><label>Force Number<input required value={defaults.fno} onChange={(e) => setDefaults({ ...defaults, fno: e.target.value.toUpperCase() })} /></label><label>Full name<input required value={defaults.full_name} onChange={(e) => setDefaults({ ...defaults, full_name: e.target.value })} /></label><div className="form-row"><label>Rank<select value={defaults.rank} onChange={(e) => setDefaults({ ...defaults, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input value={defaults.platoon} onChange={(e) => setDefaults({ ...defaults, platoon: e.target.value })} /></label></div><label>Role<select value={defaults.role} onChange={(e) => setDefaults({ ...defaults, role: e.target.value as Role })}><option value="USER">User</option><option value="ADMIN">Admin</option></select></label><button className="button primary full" disabled={busy}>Create user and issue password</button>
+    <ErrorText>{error}</ErrorText><div className="user-management-grid"><form onSubmit={createUser} className="panel create-user-panel"><div className="eyebrow">NEW PERSONNEL ACCOUNT</div><h3>Create a user</h3><p>A temporary password is issued and must be changed at first sign in.</p><label>Force Number<input required value={defaults.fno} onChange={(e) => setDefaults({ ...defaults, fno: e.target.value.toUpperCase() })} /></label><label>Full name<input required value={defaults.full_name} onChange={(e) => setDefaults({ ...defaults, full_name: e.target.value })} /></label><div className="form-row"><label>Rank<select value={defaults.rank} onChange={(e) => setDefaults({ ...defaults, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input value={defaults.platoon} onChange={(e) => setDefaults({ ...defaults, platoon: e.target.value })} /></label></div><button className="button primary full" disabled={busy}>Create user and issue password</button>
       <div className="csv-import"><div><b>Bulk import CSV</b><small>Required headers: F/No, Rank, Name, Platoon</small></div><label className="button secondary compact-button"><Icon name="download" /> Choose CSV<input type="file" accept=".csv,text/csv" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = '' }} /></label></div></form>
       <section className="panel directory-panel"><div className="directory-head"><div><div className="eyebrow">ACCOUNT DIRECTORY</div><h3>Personnel accounts <span>{profiles.length}</span></h3></div><div className="directory-controls"><div className="search-field"><Icon name="search" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find F/No, name, rank, platoon…" /></div><select aria-label="Filter by rank" value={rankFilter} onChange={(e) => setRankFilter(e.target.value)}><option value="ALL">All ranks</option>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select><select aria-label="Filter by status" value={userStatusFilter} onChange={(e) => setUserStatusFilter(e.target.value)}><option value="ALL">All statuses</option><option value="PENDING">Pending approval</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="LOCKED">Locked</option><option value="DELETED">Deleted</option></select></div></div>
         <div className="table-scroll"><table className="directory-table"><thead><tr><th>PERSONNEL</th><th>RANK / PLATOON</th><th>ROLE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{filtered.map((person) => <tr key={person.id} className={person.deleted_at ? 'muted-row' : ''}><td><div className="person-cell"><div className="avatar pale">{person.full_name.slice(0, 1)}</div><div><b>{person.full_name}</b><span>F/No {person.fno}</span></div></div></td><td>{person.rank}<small className="cell-muted">{person.platoon || '—'}</small></td><td><span className={`role-tag ${person.role.toLowerCase()}`}>{person.role}</span></td><td><span className={`status-pill ${person.status.toLowerCase()}`}>{person.deleted_at ? 'DELETED' : person.status}</span></td><td><div className="row-actions">{!person.deleted_at && <><button title="Edit user" onClick={() => openEdit(person)}>Edit</button><button title="Issue temporary password" onClick={() => void reset(person)}>Reset</button>{person.status === 'LOCKED' && <button onClick={() => void unlock(person)}>Unlock</button>}<button onClick={() => void setUserStatus(person, person.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE')}>{person.status === 'ACTIVE' ? 'Disable' : person.status === 'PENDING' ? 'Approve' : 'Enable'}</button><button title="Soft-delete account" onClick={() => void softDelete(person)}>Remove</button></>}</div></td></tr>)}{filtered.length === 0 && <tr><td colSpan={5} className="table-empty">No personnel match this search.</td></tr>}</tbody></table></div>
       </section></div>
-    {editing && <div className="modal-backdrop" role="presentation"><form className="modal-card edit-modal" onSubmit={saveEdit} role="dialog" aria-modal="true"><button type="button" className="modal-close" onClick={() => setEditing(null)}>×</button><div className="eyebrow">PERSONNEL ACCOUNT</div><h2>Edit {editing.fno}</h2><label>Full name<input required value={editForm.full_name} onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })} /></label><div className="form-row"><label>Rank<select value={editForm.rank} onChange={(e) => setEditForm({ ...editForm, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input value={editForm.platoon} onChange={(e) => setEditForm({ ...editForm, platoon: e.target.value })} /></label></div><label>Role<select value={editForm.role} onChange={(e) => setEditForm({ ...editForm, role: e.target.value as Role })}><option value="USER">User</option><option value="ADMIN">Admin</option></select></label><div className="modal-actions"><button type="button" className="button secondary" onClick={() => setEditing(null)}>Cancel</button><button className="button primary" disabled={busy}>Save changes</button></div></form></div>}
+    {editing && <div className="modal-backdrop" role="presentation"><form className="modal-card edit-modal" onSubmit={saveEdit} role="dialog" aria-modal="true"><button type="button" className="modal-close" onClick={() => setEditing(null)}>×</button><div className="eyebrow">PERSONNEL ACCOUNT</div><h2>Edit {editing.fno}</h2><label>Full name<input required value={editForm.full_name} onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })} /></label><div className="form-row"><label>Rank<select value={editForm.rank} onChange={(e) => setEditForm({ ...editForm, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input value={editForm.platoon} onChange={(e) => setEditForm({ ...editForm, platoon: e.target.value })} /></label></div><div className="modal-actions"><button type="button" className="button secondary" onClick={() => setEditing(null)}>Cancel</button><button className="button primary" disabled={busy}>Save changes</button></div></form></div>}
   </>
 }
 

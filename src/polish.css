@@ -251,3 +251,25 @@ input:not([type=checkbox]):focus, select:focus, textarea:focus { border-color: #
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.refresh-compact, .nav-mobile-label { display: none; }
+.admin-access-note { margin: -12px 0 20px; color: #748075; font-size: 12px; line-height: 1.55; }
+.admin-access-note b { color: #405644; }
+
+@media (max-width: 640px) {
+  .sidebar { overflow: hidden; }
+  .main-nav {
+    flex: 1;
+    min-width: 0;
+    overflow: visible;
+    justify-content: space-between;
+    gap: 3px;
+  }
+  .nav-item .nav-label { display: none; }
+  .nav-item .nav-mobile-label { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 8px; line-height: 1.1; }
+  .main-nav > .nav-item { position: relative; flex: 1 1 0; min-width: 0; padding: 5px 1px; font-size: 8px; }
+  .nav-item .nav-badge { position: absolute; top: 2px; right: 5px; min-width: 14px; height: 14px; font-size: 8px; }
+  .admin-refresh { width: 36px; min-width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+  .refresh-full { display: none; }
+  .refresh-compact { display: inline; font-size: 19px; line-height: 1; }
+}

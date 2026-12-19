@@ -21,28 +21,22 @@ Useful scripts:
 
 The connected project already has the `leave_policy`, `profiles`, `leave_applications`, `requests`, and `audit_log` tables, RLS policies, database RPCs, indexes, and the `coy-portal` Edge Function deployed. The policy row is the source for quotas, rank strengths, minimum-present counts, and seat caps.
 
-For a fresh project:
+For a fresh project, apply the migration files in `supabase/migrations` in timestamp order. Deploy `supabase/functions/coy-portal/index.ts` as `coy-portal` with JWT gateway verification disabled. The handler validates signed-in users itself; unauthenticated access is used only for login and pre-login account requests. Edge Functions read the project publishable and secret keys from Supabase’s server environment. Keep the secret key on the backend.
 
-1. Apply `supabase/migrations/20261215190000_crpf_leave_portal.sql` using the Supabase SQL editor or migration workflow.
-2. Create a random bootstrap token and save only its hash in `private.bootstrap_guard`:
+## Approve an administrator in Supabase
 
-   ```sql
-   insert into private.bootstrap_guard(id, secret_hash)
-   values (true, extensions.crypt('<random-token>', extensions.gen_salt('bf')))
-   on conflict (id) do update set secret_hash = excluded.secret_hash, consumed_at = null;
-   ```
+Admin accounts are never created or promoted by the public website or the admin panel. Provision each admin directly in Supabase:
 
-3. Deploy `supabase/functions/coy-portal/index.ts` as `coy-portal` with JWT gateway verification disabled. The handler validates signed-in users itself; unauthenticated access is used only for login, account requests, and the one-time token-gated initial-admin setup. Edge Functions read the project publishable and secret keys from Supabase’s server environment. The secret key must stay on the backend.
+1. Have the person create an account on the website and confirm their email. This creates a normal `USER` profile.
+2. In the Supabase Dashboard, open **Table Editor → public.profiles** and find the row by the person’s Force Number.
+3. Change `role` to `ADMIN` and make sure `status` is `ACTIVE`. Save the row.
+4. The person signs in at `/admin/login` using their Force Number and password. Google sign-in is accepted only when the same Supabase profile has the `ADMIN` role and `ACTIVE` status.
 
-## Create the first admin
-
-Open the app and choose **First-time admin setup** when no admin account exists. Enter the one-use bootstrap token, the first administrator’s F/No, rank, name, and a password of at least 12 characters. The token is compared against a bcrypt hash in the private schema and consumed once. Sign-in opens the portal directly.
-
-No initial admin password is stored in Postgres. The account password is handled only by Supabase Auth.
+The profile row is the authorization source. An ordinary `USER` profile is rejected at `/admin/login`, and an `ADMIN` profile is rejected by the user login flow. The database and Edge Function also check the role for every protected operation.
 
 ## Personnel sign-up and email confirmation
 
-Personnel can select **Sign up**, enter their name, F/No, rank, platoon, email, and password, then confirm the email sent by Supabase. The new profile is created as `PENDING` with the `USER` role. An admin must approve it from **User management** before portal access is enabled. Sign-in uses the confirmed email and password with the person's F/No.
+Personnel can select **Sign up**, enter their name, F/No, rank, platoon, email, and password, then confirm the email sent by Supabase. The profile is created with the `USER` role. Sign-in uses the confirmed account with the person's F/No. The admin login link is available on the initial page, but the backend rejects accounts without the Supabase `ADMIN` role.
 
 For the hosted project, enable **Confirm email** in Supabase Authentication settings and add `http://127.0.0.1:5173/**` to the allowed redirect URLs for local development. Add the deployed site URL before using the flow in production. Supabase must have a working email provider/SMTP configuration to deliver confirmations.
 
@@ -72,9 +66,9 @@ The importer checks duplicate F/No values and each rank’s posted strength. If 
 ## Requirement/change map
 
 - **Login and roles:** F/No/password login, Supabase Auth, inactivity sign-out, five-attempt lock, and RLS-enforced user/admin scopes.
-- **Personnel:** create/edit/activate/deactivate/soft-delete accounts, change role, issue temporary passwords, unlock, search/filter, rank counts, CSV import/export, and active-admin guard.
+- **Personnel:** create/edit/activate/deactivate/soft-delete user accounts, issue temporary passwords, unlock, search/filter, rank counts, CSV import/export, and active-admin guard. Admin roles are provisioned only in Supabase.
 - **Requests:** pre-login account requests plus profile, password, leave, balance, ticket, and general requests with user/admin threaded replies and approval effects.
-- **OC screens:** Ops & Leave Matrix, sanction desk with status/month filters, Requests Inbox, User Management, and read-only Audit Log. No nominal-roll or editable policy screen; the dashboard policy banner is removed.
+- **OC screens:** command overview, leave approvals with status/month filters and database-enforced guardrails, Requests inbox, Personnel management, and read-only Audit Log. No nominal-roll or editable policy screen; the dashboard policy banner is removed.
 - **Duplicate values:** policy and rank values load from `leave_policy`; day counts derive from dates; monthly seat counts use distinct personnel; duplicate F/No and overlapping applications are blocked; seeded demo users and applications are absent.
 - **Other defects:** React renders user-entered strings as text; date ranges are limited to the leave year; ticket details are validated; cross-month date and seat checks run in the database; duplicate decisions are rejected; CSV export is available.
 
