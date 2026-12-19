@@ -1,0 +1,351 @@
+/* Final responsive layer: keep the portal readable and touch-friendly at every size. */
+:root {
+  color-scheme: light;
+  --crpf-navy: #173451;
+  --crpf-green: #146341;
+  --crpf-saffron: #e77824;
+  --crpf-canvas: #f4f6f7;
+  --crpf-border: #dfe6e8;
+}
+
+html {
+  min-width: 320px;
+  background: var(--crpf-canvas);
+  scroll-behavior: smooth;
+}
+
+body {
+  overflow-x: hidden;
+  color: #1c2e3d;
+  background: var(--crpf-canvas);
+}
+
+button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 3px solid #d88a3180;
+  outline-offset: 3px;
+}
+
+.panel,
+.metric-card,
+.balance-card,
+.leave-form,
+.directory-panel,
+.request-form,
+.inbox-card {
+  box-shadow: 0 7px 24px #1734510a, 0 1px 2px #17345108;
+}
+
+.button {
+  min-height: 44px;
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+
+.button:active {
+  transform: translateY(1px);
+}
+
+.auth-screen {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+.auth-aside {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+.auth-card {
+  padding: clamp(24px, 3vw, 40px);
+  border: 1px solid #e4eaeb;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 18px 55px #1734510d;
+}
+
+.auth-card h2 {
+  line-height: 1.2;
+}
+
+.form-stack > label,
+.create-user-panel > label,
+.edit-modal > label {
+  min-width: 0;
+}
+
+.form-stack input,
+.form-stack select,
+.create-user-panel input,
+.create-user-panel select,
+.edit-modal input,
+.edit-modal select {
+  width: 100%;
+}
+
+.alert {
+  overflow-wrap: anywhere;
+}
+
+.table-scroll {
+  overscroll-behavior-inline: contain;
+  scrollbar-color: #b8c7c5 transparent;
+  scrollbar-width: thin;
+}
+
+.table-scroll:focus-visible {
+  outline: 2px solid #146341;
+  outline-offset: -2px;
+}
+
+.directory-panel,
+.audit-panel {
+  min-width: 0;
+}
+
+@media (max-width: 880px) {
+  .page-pad {
+    width: 100%;
+  }
+
+  .auth-aside {
+    padding-inline: clamp(24px, 5vw, 46px);
+  }
+}
+
+@media (max-width: 640px) {
+  html {
+    scroll-padding-top: 76px;
+    scroll-padding-bottom: 88px;
+  }
+
+  .topbar {
+    position: sticky;
+    top: 5px;
+    z-index: 9;
+    min-height: 74px;
+    align-items: center;
+    padding: 10px 14px;
+    background: #ffffffed;
+    backdrop-filter: blur(14px);
+  }
+
+  .topbar > div:first-child {
+    min-width: 0;
+  }
+
+  .topbar .eyebrow {
+    font-size: 9px;
+  }
+
+  .topbar h1 {
+    max-width: min(58vw, 270px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+  }
+
+  .page-pad {
+    padding: 16px 14px calc(100px + env(safe-area-inset-bottom));
+  }
+
+  .section-title h2 {
+    font-size: clamp(22px, 6vw, 27px);
+    line-height: 1.18;
+  }
+
+  .section-title p {
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .sidebar {
+    z-index: 15;
+    padding: 7px 8px max(8px, env(safe-area-inset-bottom));
+  }
+
+  .main-nav {
+    gap: 4px;
+  }
+
+  .main-nav > .nav-item {
+    min-height: 58px;
+    gap: 5px;
+    padding: 6px 2px;
+    font-size: 10px;
+  }
+
+  .nav-item .nav-mobile-label {
+    font-size: 9px;
+    line-height: 1.2;
+  }
+
+  .nav-item .icon {
+    width: 19px;
+    height: 19px;
+  }
+
+  .logout {
+    top: 13px;
+    right: 12px;
+    z-index: 12;
+    min-height: 38px;
+    padding-inline: 11px;
+  }
+
+  .auth-screen {
+    display: block;
+    min-height: 100vh;
+    min-height: 100svh;
+    padding: max(12px, env(safe-area-inset-top)) 0 max(20px, env(safe-area-inset-bottom));
+    background: linear-gradient(180deg, #f5f7f8, #fff 34%);
+  }
+
+  .auth-main {
+    display: block;
+    min-height: auto;
+    padding: 18px 16px 24px;
+  }
+
+  .auth-card,
+  .auth-card.centered {
+    width: min(100%, 480px);
+    margin: 0 auto;
+    padding: 22px 19px 20px;
+    border: 1px solid #e2e9ea;
+    border-radius: 16px;
+    box-shadow: 0 12px 35px #1734510c;
+  }
+
+  .auth-card h2 {
+    font-size: 25px;
+  }
+
+  .auth-copy {
+    margin-bottom: 19px;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .brand-mobile {
+    margin-bottom: 22px;
+    font-size: 11px;
+  }
+
+  .brand-mobile .crpf-logo {
+    width: 40px;
+    height: 40px;
+  }
+
+  .form-stack {
+    gap: 14px;
+  }
+
+  .form-stack label {
+    font-size: 12px;
+  }
+
+  .form-stack input,
+  .form-stack select,
+  .form-stack textarea {
+    min-height: 48px;
+    font-size: 16px;
+  }
+
+  .form-stack .button {
+    min-height: 48px;
+    font-size: 14px;
+  }
+
+  .auth-links {
+    gap: 10px;
+  }
+
+  .auth-links .text-button {
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .auth-privacy {
+    align-items: flex-start;
+    font-size: 10px;
+    line-height: 1.5;
+  }
+
+  .auth-card .form-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .auth-card .form-row input,
+  .auth-card .form-row select {
+    min-width: 0;
+  }
+
+  .directory-controls > select {
+    min-height: 42px;
+    font-size: 12px;
+  }
+
+  .search-field input {
+    min-height: 44px;
+    font-size: 14px;
+  }
+
+  .inbox-actions .button,
+  .sanction-actions .button {
+    min-height: 42px;
+  }
+
+  .modal-backdrop {
+    align-items: end;
+    padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .modal-card {
+    max-height: calc(100svh - 24px);
+    overflow-y: auto;
+    padding: 22px 19px;
+    border-radius: 18px;
+  }
+
+  .toast {
+    right: 12px;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    left: 12px;
+    max-width: none;
+    text-align: center;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 380px) {
+  .auth-card .form-row {
+    grid-template-columns: 1fr;
+  }
+
+  .auth-card,
+  .auth-card.centered {
+    padding-inline: 16px;
+  }
+
+  .main-nav > .nav-item {
+    padding-inline: 0;
+  }
+
+  .nav-item .nav-mobile-label {
+    font-size: 8px;
+  }
+}
+
+@media (min-width: 641px) {
+  .auth-card {
+    padding: clamp(26px, 3vw, 40px);
+  }
+}

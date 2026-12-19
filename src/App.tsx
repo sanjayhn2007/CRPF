@@ -5,6 +5,7 @@ import { isSupabaseConfigured, supabase } from './lib/supabase'
 import './App.css'
 import './polish.css'
 import './theme.css'
+import './responsive-polish.css'
 
 type Role = 'USER' | 'ADMIN'
 type Profile = {
