@@ -105,12 +105,16 @@ Deno.serve(async (req: Request) => {
     if (op === 'login') {
       const fno = cleanFno(body.fno)
       if (!/^[A-Z0-9/-]{1,24}$/.test(fno) || typeof body.password !== 'string') return response({ error: 'Enter a valid F/No and password' }, 400)
+      const audience = body.audience === 'admin' ? 'admin' : 'user'
       const { data: profile } = await admin.from('profiles').select('id,email,status,failed_login_attempts').eq('fno', fno).maybeSingle()
       if (profile?.status === 'LOCKED' || (profile && profile.failed_login_attempts >= 5)) return response({ error: 'Account locked. Ask the admin to unlock it.' }, 423)
       const { data: authRecord } = profile ? await admin.auth.admin.getUserById(profile.id) : { data: null }
       const loginEmail = profile?.email ?? authRecord?.user?.email ?? `${fno.toLowerCase()}@coy.local`
       const { data, error } = await publicClient.auth.signInWithPassword({ email: loginEmail, password: body.password })
       if (error || !data.session || !data.user) {
+        if (profile && authRecord?.user && !authRecord.user.email_confirmed_at) {
+          return response({ error: 'Confirm your email from the message we sent before signing in.' }, 403)
+        }
         await admin.rpc('record_failed_login', { p_fno: fno, p_locked: (profile?.failed_login_attempts ?? 0) >= 4 })
         return response({ error: 'F/No or password is incorrect' }, 401)
       }
@@ -119,6 +123,9 @@ Deno.serve(async (req: Request) => {
         await publicClient.auth.signOut()
         if (activeProfile?.status === 'PENDING') return response({ error: 'Email confirmed. Your account is waiting for Coy admin approval.' }, 403)
         return response({ error: 'This account is inactive. Contact the admin.' }, 403)
+      }
+      if ((audience === 'admin' && activeProfile.role !== 'ADMIN') || (audience === 'user' && activeProfile.role !== 'USER')) {
+        return response({ error: audience === 'admin' ? 'This account does not have administrator access.' : 'Administrator accounts must sign in at /admin/login.' }, 403)
       }
       await admin.rpc('record_successful_login', { p_uid: data.user.id })
       return response({ session: data.session, profile: activeProfile })

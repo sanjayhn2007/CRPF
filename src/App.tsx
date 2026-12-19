@@ -82,6 +82,7 @@ function ErrorText({ children }: { children: string }) {
 }
 
 function App() {
+  const isAdminRoute = window.location.pathname.replace(/\/+$/, '') === '/admin/login'
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [booting, setBooting] = useState(Boolean(supabase))
@@ -110,12 +111,18 @@ function App() {
     if (!supabase || !nextSession) { setProfile(null); return }
     const { data, error } = await supabase.from('profiles').select('*').eq('id', nextSession.user.id).maybeSingle()
     if (error || !data) { setProfile(null); return }
+    if (data.role === 'ADMIN' && !isAdminRoute) window.history.replaceState(null, '', '/admin/login')
+    if (data.role !== 'ADMIN' && isAdminRoute) {
+      setProfile(null)
+      await supabase.auth.signOut()
+      return
+    }
     setProfile(data as Profile)
     if (data.status !== 'ACTIVE' && data.status !== 'LOCKED' && data.status !== 'PENDING') {
       await supabase.auth.signOut()
       setProfile(null)
     }
-  }, [])
+  }, [isAdminRoute])
 
   useEffect(() => {
     if (!supabase) return
@@ -201,7 +208,7 @@ function App() {
 
   if (booting) return <div className="full-loader"><span className="loader" /> Loading your secure portal…</div>
   if (!isSupabaseConfigured || !supabase) return <SetupScreen />
-  if (!session || !profile) return <LoginScreen onSignedIn={onSignedIn} notify={announce} />
+  if (!session || !profile) return <LoginScreen portal={isAdminRoute ? 'admin' : 'user'} onSignedIn={onSignedIn} />
   if (profile.status === 'LOCKED') return <LockedScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
   if (profile.status === 'PENDING') return <AwaitingApprovalScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
   if (!policy) return <div className="full-loader"><span className="loader" /> Loading Coy policy…</div>
@@ -272,15 +279,14 @@ function SetupScreen() {
   return <div className="auth-screen"><div className="auth-card"><div className="brand-mark large">CR</div><div className="eyebrow">COY LEAVE · 2027</div><h1>Portal setup required</h1><p>Set the Supabase project URL and publishable key in <code>.env.local</code>, then restart Vite.</p><pre>VITE_SUPABASE_URL=https://your-project.supabase.co<br />VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_…</pre></div></div>
 }
 
-function LoginScreen({ onSignedIn, notify }: { onSignedIn: (session: Session) => Promise<void>; notify: (message: string) => void }) {
+function LoginScreen({ portal, onSignedIn }: { portal: 'user' | 'admin'; onSignedIn: (session: Session) => Promise<void> }) {
   const [fno, setFno] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false)
-  const [mode, setMode] = useState<'login' | 'signup' | 'bootstrap'>('login')
+  const [mode, setMode] = useState<'signup' | 'login'>(portal === 'admin' || window.location.search.includes('mode=login') ? 'login' : 'signup')
   const [signup, setSignup] = useState({ full_name: '', fno: '', rank: 'CT', platoon: '', email: '', password: '' })
   const [notice, setNotice] = useState('')
-  const [bootstrap, setBootstrap] = useState({ token: '', fno: '', rank: 'INSP', full_name: '', platoon: '', password: '' })
   const signIn = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError('')
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'login', fno, password } })
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'login', fno, password, audience: portal } })
     if (invokeError || data?.error || !data?.session) { setError(data?.error ?? await functionErrorMessage(invokeError, 'Unable to sign in.')); setBusy(false); return }
     const { data: sessionData, error: sessionError } = await supabase!.auth.setSession(data.session)
     if (sessionError || !sessionData.session) { setError(sessionError?.message ?? 'Could not establish a session.'); setBusy(false); return }
@@ -289,32 +295,20 @@ function LoginScreen({ onSignedIn, notify }: { onSignedIn: (session: Session) =>
   const submitSignup = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setError(''); setNotice('')
     const fnoValue = signup.fno.trim().toUpperCase()
-    if (!/^[A-Z0-9/-]{1,24}$/.test(fnoValue)) { setError('Enter a valid F/No.'); setBusy(false); return }
+    if (!/^[A-Z0-9/-]{1,24}$/.test(fnoValue)) { setError('Enter a valid Force Number.'); setBusy(false); return }
     const { data, error: signupError } = await supabase!.auth.signUp({
       email: signup.email.trim().toLowerCase(), password: signup.password,
       options: {
-        emailRedirectTo: window.location.origin,
+        emailRedirectTo: `${window.location.origin}/`,
         data: { signup_flow: 'self_service', fno: fnoValue, rank: signup.rank, full_name: signup.full_name.trim(), platoon: signup.platoon.trim() },
       },
     })
     if (signupError) setError(signupError.message)
-    else if (data.session) {
-      await supabase!.auth.signOut()
-      setNotice('Email confirmation is not enabled for this project yet. Ask the project admin to enable it, then sign up again.')
-    } else {
+    else if (data.session) await onSignedIn(data.session)
+    else {
       setMode('login')
-      setNotice('Check your email and confirm your address. After confirmation, the Coy admin must approve your account before you can sign in.')
+      setNotice('Account created. Check your email to confirm your address, then sign in here.')
     }
-    setBusy(false)
-  }
-  const submitBootstrap = async (event: FormEvent) => {
-    event.preventDefault(); setBusy(true); setError('')
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', {
-      body: { op: 'bootstrap_admin', fno: bootstrap.fno, rank: bootstrap.rank, full_name: bootstrap.full_name, platoon: bootstrap.platoon, password: bootstrap.password },
-      headers: { 'x-bootstrap-token': bootstrap.token },
-    })
-    if (invokeError || data?.error) setError(data?.error ?? await functionErrorMessage(invokeError, 'Admin setup failed.'))
-    else { notify('First admin account created. Sign in to continue.'); setMode('login') }
     setBusy(false)
   }
   return <div className="auth-screen">
@@ -323,19 +317,17 @@ function LoginScreen({ onSignedIn, notify }: { onSignedIn: (session: Session) =>
     <div className="auth-main"><div className="auth-card">
       <div className="brand-mobile"><div className="brand-mark">CR</div><strong>COY LEAVE · 2027</strong></div>
       {notice && <div className="alert alert-success" role="status">{notice}</div>}
-      {mode === 'login' ? <><div className="eyebrow">SECURE ACCESS</div><h2>Welcome back</h2><p className="auth-copy">Sign in with your Force Number and password.</p><form onSubmit={signIn} className="form-stack">
+      {portal === 'user' && mode === 'signup' ? <><div className="eyebrow">PERSONNEL REGISTRATION</div><h2>Create your account</h2><p className="auth-copy">Sign up with your details, confirm your email, then sign in.</p><form className="form-stack" onSubmit={submitSignup}>
+        <label>Full name<input required maxLength={120} value={signup.full_name} onChange={(e) => setSignup({ ...signup, full_name: e.target.value })} /></label>
+        <div className="form-row"><label>Force Number<input required maxLength={24} value={signup.fno} onChange={(e) => setSignup({ ...signup, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={signup.rank} onChange={(e) => setSignup({ ...signup, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label></div>
+        <label>Platoon<input maxLength={40} value={signup.platoon} onChange={(e) => setSignup({ ...signup, platoon: e.target.value })} /></label><label>Email address<input required type="email" autoComplete="email" value={signup.email} onChange={(e) => setSignup({ ...signup, email: e.target.value })} /></label>
+        <label>Password<input required minLength={12} type="password" autoComplete="new-password" value={signup.password} onChange={(e) => setSignup({ ...signup, password: e.target.value })} /><small>At least 12 characters.</small></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Creating account…' : 'Sign up'}<Icon name="arrow" /></button></form>
+        <div className="auth-links"><button className="text-button" onClick={() => { setMode('login'); setError(''); setNotice('') }}>Already have an account? Sign in</button></div>
+      </> : <><div className="eyebrow">{portal === 'admin' ? 'ADMINISTRATOR ACCESS' : 'SECURE ACCESS'}</div><h2>{portal === 'admin' ? 'Admin sign in' : 'Welcome back'}</h2><p className="auth-copy">Sign in with your Force Number and password.</p><form onSubmit={signIn} className="form-stack">
         <label>Force Number<div className="input-icon"><span>F/No</span><input required autoFocus autoComplete="username" value={fno} onChange={(e) => setFno(e.target.value.toUpperCase())} placeholder="Enter your F/No" /></div></label>
         <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" /></label>
         <ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}<Icon name="arrow" /></button></form>
-        <div className="auth-links"><button className="text-button" onClick={() => { setMode('signup'); setError(''); setNotice('') }}>Sign up</button><button className="text-button subtle" onClick={() => { setMode('bootstrap'); setError(''); setNotice('') }}>First-time admin setup</button></div>
-      </> : mode === 'signup' ? <><button className="back-button" onClick={() => { setMode('login'); setError(''); setNotice('') }}>← Back to login</button><div className="eyebrow">PERSONNEL REGISTRATION</div><h2>Create your account</h2><p className="auth-copy">Confirm your email, then wait for Coy admin approval to sign in.</p><form className="form-stack" onSubmit={submitSignup}>
-        <label>Full name<input required maxLength={120} value={signup.full_name} onChange={(e) => setSignup({ ...signup, full_name: e.target.value })} /></label>
-        <div className="form-row"><label>F/No<input required maxLength={24} value={signup.fno} onChange={(e) => setSignup({ ...signup, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={signup.rank} onChange={(e) => setSignup({ ...signup, rank: e.target.value })}>{ranks.map((r) => <option key={r}>{r}</option>)}</select></label></div>
-        <label>Platoon<input maxLength={40} value={signup.platoon} onChange={(e) => setSignup({ ...signup, platoon: e.target.value })} /></label><label>Email address<input required type="email" autoComplete="email" value={signup.email} onChange={(e) => setSignup({ ...signup, email: e.target.value })} /></label>
-        <label>Password<input required minLength={12} type="password" autoComplete="new-password" value={signup.password} onChange={(e) => setSignup({ ...signup, password: e.target.value })} /><small>At least 12 characters.</small></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Sending confirmation…' : 'Sign up and email confirmation'}</button></form>
-      </> : <><button className="back-button" onClick={() => { setMode('login'); setError(''); setNotice('') }}>← Back to login</button><div className="eyebrow">ONE-TIME INITIALIZATION</div><h2>Create first admin</h2><p className="auth-copy">Use the bootstrap token configured in Supabase Edge Function secrets. This option closes after an active admin is created.</p><form className="form-stack" onSubmit={submitBootstrap}>
-        <label>Bootstrap token<input required type="password" value={bootstrap.token} onChange={(e) => setBootstrap({ ...bootstrap, token: e.target.value })} /></label><div className="form-row"><label>F/No<input required value={bootstrap.fno} onChange={(e) => setBootstrap({ ...bootstrap, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={bootstrap.rank} onChange={(e) => setBootstrap({ ...bootstrap, rank: e.target.value })}>{ranks.map((r) => <option key={r}>{r}</option>)}</select></label></div>
-        <label>Full name<input required value={bootstrap.full_name} onChange={(e) => setBootstrap({ ...bootstrap, full_name: e.target.value })} /></label><label>Platoon<input value={bootstrap.platoon} onChange={(e) => setBootstrap({ ...bootstrap, platoon: e.target.value })} /></label><label>Initial password<input required minLength={12} type="password" autoComplete="new-password" value={bootstrap.password} onChange={(e) => setBootstrap({ ...bootstrap, password: e.target.value })} /><small>At least 12 characters. You’ll be asked to change it after first sign in.</small></label><ErrorText>{error}</ErrorText><button className="button primary full" disabled={busy}>{busy ? 'Creating…' : 'Create first admin'}</button></form>
+        {portal === 'user' && <div className="auth-links"><button className="text-button" onClick={() => { setMode('signup'); setError(''); setNotice('') }}>Create a user account</button></div>}
       </>}
       <div className="auth-privacy"><Icon name="shield" /> Your access and administrative actions are logged securely.</div>
     </div></div>
