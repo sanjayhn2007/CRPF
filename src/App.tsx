@@ -235,11 +235,19 @@ function App() {
     if (!requestRes.error) setRequests((requestRes.data ?? []) as RequestRow[])
     if (!profilesRes.error) setProfiles((profilesRes.data ?? []) as Profile[])
     if (!auditRes.error) setAudit((auditRes.data ?? []) as Record<string, unknown>[])
-    const failedQueries = [leaveRes.error, requestRes.error, profilesRes.error, auditRes.error].filter(Boolean).length
+    const failedSections = [
+      [leaveRes.error, 'leave applications'],
+      [requestRes.error, 'support requests'],
+      [profilesRes.error, 'personnel records'],
+      [auditRes.error, 'audit history'],
+    ].filter(([error]) => Boolean(error)).map(([, section]) => String(section))
     if (policyRes.error || !policyRes.data) {
       setLoadError('Coy policy could not be loaded. Retry, or sign out and sign in again. If the problem continues, ask an administrator to check database access.')
-    } else if (failedQueries > 0) {
-      setLoadError('Some portal information could not be loaded. Refresh to try again.')
+    } else if (failedSections.length > 0) {
+      const sections = failedSections.length === 1
+        ? failedSections[0]
+        : `${failedSections.slice(0, -1).join(', ')} and ${failedSections.at(-1)}`
+      setLoadError(`Could not load ${sections}. Retry to fetch the latest records.`)
     }
     setLoading(false)
   }, [session, profile])
@@ -325,7 +333,7 @@ function App() {
           <div className="topbar-actions">{isAdmin && <><button className="button secondary admin-refresh" aria-label="Refresh portal data" title="Refresh portal data" onClick={() => void refreshData()} disabled={loading}><span className="refresh-full">{loading ? 'Refreshing…' : 'Refresh'}</span><span className="refresh-compact" aria-hidden="true">↻</span></button><label className="month-select"><span>VIEW PERIOD</span><select value={month} onChange={(event) => setMonth(event.target.value)}><option value="all">Full year</option>{months.map((label, index) => <option key={label} value={`${policy.leave_year}-${String(index + 1).padStart(2, '0')}`}>{label} {policy.leave_year}</option>)}</select></label></>}
             <div className="top-user"><span className="online-dot" /><span>{profile.role === 'ADMIN' ? 'COMMAND ADMIN' : 'ACTIVE PERSONNEL'}</span></div></div>
         </header>
-        {loadError && isAdmin && <div className="page-pad"><ErrorText>{loadError}</ErrorText></div>}
+        {loadError && isAdmin && <div className="page-pad portal-alert-wrap"><div className="portal-load-alert" role="alert"><span className="portal-load-alert-icon"><Icon name="file" /></span><div className="portal-load-alert-copy"><strong>Some information is unavailable</strong><span>{loadError}</span></div><button className="button secondary compact-button" onClick={() => void refreshData()} disabled={loading}>{loading ? 'Retrying…' : 'Retry'}</button></div></div>}
         <div className="page-pad">
           {tab === 'overview' && isAdmin && <Overview profile={profile} profiles={profiles} leaves={leaves} month={month} policy={policy} onExport={() => exportCsv(leaves, `crpf-applications-${policy.leave_year}.csv`)} />}
           {tab === 'apply' && !isAdmin && <ApplyLeave profile={profile} leaves={leaves} policy={policy} notify={announce} onSubmitted={refreshData} />}
