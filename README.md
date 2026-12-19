@@ -1,5 +1,9 @@
 # CRPF Coy Leave Portal
 
+
+# Developed By Thushar K S 
+# Developed By Sanjay H N 
+
 React + TypeScript + Vite frontend with Supabase Auth, Postgres, Row Level Security (RLS), and one Supabase Edge Function for trusted account operations.
 
 ## Start the app
