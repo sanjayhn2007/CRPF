@@ -15,6 +15,11 @@ type Profile = {
 }
 type PersonnelEntry = Pick<Profile, 'id' | 'fno' | 'rank' | 'full_name' | 'platoon'>
 type RailTrainOption = { id: string; from: string; to: string; train_number: string; train_name: string; coach: string; serial: string }
+type LeavePeriodDraft = { id: string; leave_type: 'E_L' | 'C_L'; start_date: string; end_date: string }
+const createInitialLeavePeriods = (): LeavePeriodDraft[] => [
+  { id: crypto.randomUUID(), leave_type: 'E_L', start_date: '', end_date: '' },
+  { id: crypto.randomUUID(), leave_type: 'C_L', start_date: '', end_date: '' },
+]
 type Leave = {
   id: string; profile_id: string | null; fno: string; rank: string; full_name: string; platoon: string; leave_type: string
   start_date: string; end_date: string; days: number; el_days: number; cl_days: number; govt_ticket: boolean
@@ -72,6 +77,7 @@ const applicationTrainOptions = (item: Leave, direction: 'outbound' | 'return'):
   return []
 }
 const applicationTrainSummary = (item: Leave, direction: 'outbound' | 'return') => applicationTrainOptions(item, direction).map((train, index) => `${index + 1}. ${railTrainSummary(train)}`).join('  |  ')
+const countCalendarDays = (start: string, end: string) => start && end && end >= start ? Math.floor((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1 : 0
 function RailTrainOptions({ title, options, onChange }: { title: string; options: RailTrainOption[]; onChange: (options: RailTrainOption[]) => void }) {
   const edit = (id: string, key: keyof Omit<RailTrainOption, 'id'>, value: string) => onChange(options.map((option) => option.id === id ? { ...option, [key]: value } : option))
   return <section className="rail-options-section" aria-label={title}>
@@ -87,6 +93,18 @@ function RailTrainOptions({ title, options, onChange }: { title: string; options
     <button type="button" className="button secondary rail-add-train" disabled={options.length >= 8} onClick={() => onChange([...options, createRailTrain()])}><span aria-hidden="true">+</span> Add train option</button>
     {options.length >= 8 && <small className="rail-options-limit">You can add up to 8 train options.</small>}
   </section>
+}
+function PublicLeaveCalendarSection({ type, periods, quota, year, onAdd, onUpdate, onRemove }: { type: 'E_L' | 'C_L'; periods: LeavePeriodDraft[]; quota: number; year: number; onAdd: () => void; onUpdate: (id: string, field: 'start_date' | 'end_date', value: string) => void; onRemove: (id: string) => void }) {
+  const casual = type === 'C_L'
+  const total = periods.reduce((sum, period) => sum + countCalendarDays(period.start_date, period.end_date), 0)
+  const label = casual ? 'Casual Leave' : 'Earned Leave'
+  return <fieldset className={`public-leave-calendar ${casual ? 'casual' : 'earned'}`}>
+    <legend>{label} calendar ({casual ? 'C/L' : 'E/L'})</legend>
+    <div className="leave-calendar-summary"><p>Choose separate date ranges across the year ({year}).</p><b>{total} / {quota} days selected</b></div>
+    <div className="leave-period-list">{periods.map((period, index) => <div className="leave-period-card" key={period.id}><div className="leave-period-heading"><b>{label} period {index + 1}</b><span>{countCalendarDays(period.start_date, period.end_date)} days</span>{periods.length > 1 && <button type="button" className="rail-remove-option" onClick={() => onRemove(period.id)}>Remove</button>}</div><div className="public-field-grid"><label>From date<input required={Boolean(period.start_date || period.end_date)} type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={period.start_date} onChange={(event) => onUpdate(period.id, 'start_date', event.target.value)} /></label><label>To date<input required={Boolean(period.start_date || period.end_date)} type="date" min={period.start_date || `${year}-01-01`} max={`${year}-12-31`} value={period.end_date} onChange={(event) => onUpdate(period.id, 'end_date', event.target.value)} /></label></div></div>)}</div>
+    <button type="button" className="button secondary add-leave-period" disabled={total >= quota} onClick={onAdd}><span aria-hidden="true">+</span> Add {casual ? 'C/L' : 'E/L'} dates</button>
+    {total > quota && <p className="leave-quota-error">The selected periods exceed the {quota}-day annual {casual ? 'C/L' : 'E/L'} quota.</p>}
+  </fieldset>
 }
 const leaveLabel = (value: string) => leaveTypes[value] ?? value.replaceAll('_', ' ')
 const requestLabel = (value: string) => requestTypes[value] ?? value.replaceAll('_', ' ')
@@ -347,60 +365,82 @@ function SetupScreen() {
 }
 
 function PublicLeavePortal() {
-  const [policy, setPolicy] = useState<{ el_quota: number; cl_quota: number } | null>(null)
-  const initialForm = () => ({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', leave_type: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', ticket_trains: [createRailTrain()], return_ticket: false, return_ticket_date: '', return_trains: [createRailTrain()] })
+  const [policy, setPolicy] = useState<{ leave_year: number; el_quota: number; cl_quota: number } | null>(null)
+  const initialForm = () => ({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', ticket_trains: [createRailTrain()], return_ticket: false, return_ticket_date: '', return_trains: [createRailTrain()] })
   const [form, setForm] = useState(initialForm)
-  const [leaveDates, setLeaveDates] = useState({ E_L: { start_date: '', end_date: '' }, C_L: { start_date: '', end_date: '' } })
+  const [periods, setPeriods] = useState<LeavePeriodDraft[]>(createInitialLeavePeriods)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [reference, setReference] = useState(() => localStorage.getItem('crpf-public-leave-reference') ?? '')
-  const [applicationStatus, setApplicationStatus] = useState<{ status: string; remarks: string; start_date: string; end_date: string; leave_type: string } | null>(null)
+  const [references, setReferences] = useState<string[]>(() => {
+    const stored = localStorage.getItem('crpf-public-leave-reference')
+    if (!stored) return []
+    try { const parsed = JSON.parse(stored) as unknown; return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [stored] } catch { return [stored] }
+  })
+  const [applicationStatuses, setApplicationStatuses] = useState<{ id: string; status: string; remarks: string; start_date: string; end_date: string; leave_type: string }[]>([])
   const [statusLoading, setStatusLoading] = useState(false)
   const [statusError, setStatusError] = useState('')
-  const loadApplicationStatus = useCallback(async (id: string) => {
+  const loadApplicationStatus = useCallback(async (ids: string[]) => {
     setStatusLoading(true)
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'guest_leave_status', application_id: id } })
-    if (invokeError || data?.error || !data?.application) {
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'guest_leave_status', application_ids: ids } })
+    if (invokeError || data?.error || !Array.isArray(data?.applications)) {
       setStatusError(data?.error ?? await functionErrorMessage(invokeError, 'Could not check your application status.'))
     } else {
-      setApplicationStatus(data.application)
+      setApplicationStatuses(data.applications)
       setStatusError('')
     }
     setStatusLoading(false)
   }, [])
   useEffect(() => {
-    if (reference) void Promise.resolve().then(() => loadApplicationStatus(reference))
+    if (references.length) void Promise.resolve().then(() => loadApplicationStatus(references))
     void supabase?.functions.invoke('coy-portal', { body: { op: 'public_policy' } }).then(({ data, error: invokeError }) => {
     if (invokeError || !data?.policy) setError('Leave details are temporarily unavailable. Please try again later.')
-    else setPolicy(data.policy as { el_quota: number; cl_quota: number })
+    else setPolicy(data.policy as { leave_year: number; el_quota: number; cl_quota: number })
   })
-  }, [reference, loadApplicationStatus])
+  }, [references, loadApplicationStatus])
   useEffect(() => {
-    if (!reference || applicationStatus?.status !== 'PENDING') return
-    const timer = window.setInterval(() => void loadApplicationStatus(reference), 12_000)
+    if (!references.length || !applicationStatuses.some((application) => application.status === 'PENDING')) return
+    const timer = window.setInterval(() => void loadApplicationStatus(references), 12_000)
     return () => window.clearInterval(timer)
-  }, [reference, applicationStatus?.status, loadApplicationStatus])
+  }, [references, applicationStatuses, loadApplicationStatus])
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(''); setBusy(true)
-    const dates = leaveDates[form.leave_type as 'E_L' | 'C_L']
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave', application: { ...form, ...dates, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
-    if (invokeError || data?.error || !data?.application_id) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your application. Check the details and try again.'))
+    if (periods.some((period) => Boolean(period.start_date) !== Boolean(period.end_date))) { setError('Complete both dates or remove the unfinished leave period.'); setBusy(false); return }
+    const requested = periods.filter((period) => period.start_date && period.end_date).map(({ leave_type, start_date, end_date }) => ({ leave_type, start_date, end_date }))
+    if (!requested.length) { setError('Add at least one EL or CL date period.'); setBusy(false); return }
+    const selected = { E_L: requested.filter((period) => period.leave_type === 'E_L').reduce((sum, period) => sum + countCalendarDays(period.start_date, period.end_date), 0), C_L: requested.filter((period) => period.leave_type === 'C_L').reduce((sum, period) => sum + countCalendarDays(period.start_date, period.end_date), 0) }
+    if (!policy || selected.E_L > policy.el_quota || selected.C_L > policy.cl_quota) { setError('The selected dates exceed the annual EL or CL quota.'); setBusy(false); return }
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
+    if (invokeError || data?.error || !Array.isArray(data?.application_ids) || !data.application_ids.length) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your applications. Check the details and try again.'))
     else {
-      const id = String(data.application_id)
-      localStorage.setItem('crpf-public-leave-reference', id)
-      setReference(id)
-      setApplicationStatus({ status: 'PENDING', remarks: '', start_date: dates.start_date, end_date: dates.end_date, leave_type: form.leave_type })
+      const ids = data.application_ids.map(String)
+      localStorage.setItem('crpf-public-leave-reference', JSON.stringify(ids))
+      setReferences(ids)
+      setApplicationStatuses(requested.map((period, index) => ({ id: ids[index], status: 'PENDING', remarks: '', start_date: period.start_date, end_date: period.end_date, leave_type: period.leave_type })))
     }
     setBusy(false)
   }
-  const reset = () => { localStorage.removeItem('crpf-public-leave-reference'); setReference(''); setApplicationStatus(null); setStatusError(''); setError(''); setForm(initialForm()); setLeaveDates({ E_L: { start_date: '', end_date: '' }, C_L: { start_date: '', end_date: '' } }) }
+  const reset = () => { localStorage.removeItem('crpf-public-leave-reference'); setReferences([]); setApplicationStatuses([]); setStatusError(''); setError(''); setForm(initialForm()); setPeriods(createInitialLeavePeriods()) }
+  const addPeriod = (leave_type: LeavePeriodDraft['leave_type']) => setPeriods((current) => [...current, { id: crypto.randomUUID(), leave_type, start_date: '', end_date: '' }])
+  const updatePeriod = (id: string, field: 'start_date' | 'end_date', value: string) => setPeriods((current) => current.map((period) => period.id === id ? { ...period, [field]: value, ...(field === 'start_date' && period.end_date && value > period.end_date ? { end_date: '' } : {}) } : period))
   return <main className="public-portal">
     <header className="public-header"><a className="public-brand" href="/"><CrpfLogo /><span><b>CRPF · COY LEAVE</b><small>PERSONNEL SERVICES</small></span></a><div className="public-header-actions"><LanguageToggle /><a className="admin-entry" href="/admin/login">Administrator sign in</a></div></header>
     <section className="public-hero"><div className="public-hero-copy"><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1>Leave services,<br /><em>with clarity and care.</em></h1><p>A simple service for personnel to apply for leave. No account or password is needed.</p></div><CrpfLogo className="public-hero-emblem" /></section>
     <section className="public-form-wrap"><div className="public-form-heading"><div><div className="eyebrow">PERSONNEL SERVICES</div><h2>Leave application</h2><p>Enter your details and leave dates below. No account or password is needed.</p></div>{policy && <div className="quota-note">Earned leave <b>{policy.el_quota} days</b><span>·</span> Casual leave <b>{policy.cl_quota} days</b></div>}</div>
-      {reference ? <div className="submission-success" role="status"><div className={`success-mark ${applicationStatus?.status === 'REJECTED' ? 'rejected' : ''}`}>{applicationStatus?.status === 'REJECTED' ? '!' : applicationStatus?.status === 'SANCTIONED' ? '✓' : '…'}</div><h2>{applicationStatus?.status === 'SANCTIONED' ? 'Application approved' : applicationStatus?.status === 'REJECTED' ? 'Application not approved' : 'Waiting for approval'}</h2><p>{applicationStatus?.status === 'SANCTIONED' ? 'Your leave application has been approved by the command team.' : applicationStatus?.status === 'REJECTED' ? 'The command team has reviewed your application.' : 'Your application is with the command team. This screen will update when they make a decision.'}</p><strong>{reference}</strong>{applicationStatus && <p className="public-status-dates">{leaveLabel(applicationStatus.leave_type)} · {niceDate(applicationStatus.start_date)} – {niceDate(applicationStatus.end_date)}</p>}{applicationStatus?.remarks && <div className="public-decision-note"><b>Message from command</b><span>{applicationStatus.remarks}</span></div>}{statusError && <ErrorText>{statusError}</ErrorText>}{(!applicationStatus || applicationStatus.status === 'PENDING') && <button className="button secondary" type="button" disabled={statusLoading} onClick={() => void loadApplicationStatus(reference)}>{statusLoading ? 'Checking…' : 'Check status'}</button>}{applicationStatus && applicationStatus.status !== 'PENDING' && <button className="button primary" onClick={reset}>Apply again</button>}</div> : <form className="public-form" onSubmit={(event) => void submit(event)}>
-        <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label><label>Leave type<select required value={form.leave_type} onChange={(e) => setForm({ ...form, leave_type: e.target.value })}><option value="">Choose leave type</option><option value="E_L">Earned Leave (E/L)</option><option value="C_L">Casual Leave (C/L)</option></select></label></div>
-        {(form.leave_type === 'E_L' || form.leave_type === 'C_L') && <fieldset className={`public-leave-calendar ${form.leave_type === 'C_L' ? 'casual' : 'earned'}`}><legend>{form.leave_type === 'E_L' ? 'Earned Leave calendar (E/L)' : 'Casual Leave calendar (C/L)'}</legend><p>{form.leave_type === 'E_L' ? 'Choose the dates for your earned leave.' : 'Choose the dates for your casual leave.'}</p><div className="public-field-grid"><label>From date<input required type="date" min={dateInputValue(new Date())} value={leaveDates[form.leave_type].start_date} onChange={(event) => setLeaveDates((current) => ({ ...current, [form.leave_type]: { start_date: event.target.value, end_date: event.target.value > current[form.leave_type].end_date ? '' : current[form.leave_type].end_date } }))} /></label><label>To date<input required type="date" min={leaveDates[form.leave_type].start_date || dateInputValue(new Date())} value={leaveDates[form.leave_type].end_date} onChange={(event) => setLeaveDates((current) => ({ ...current, [form.leave_type]: { ...current[form.leave_type], end_date: event.target.value } }))} /></label></div></fieldset>}
+      {references.length ? <div className="submission-success public-batch-status" role="status">
+        <div className={`success-mark ${applicationStatuses.some((application) => application.status === 'REJECTED') ? 'rejected' : ''}`}>{applicationStatuses.length === references.length && applicationStatuses.every((application) => application.status === 'SANCTIONED') ? '✓' : applicationStatuses.some((application) => application.status === 'REJECTED') ? '!' : '…'}</div>
+        <h2>{applicationStatuses.length < references.length || applicationStatuses.some((application) => application.status === 'PENDING') ? 'Waiting for approval' : applicationStatuses.some((application) => application.status === 'REJECTED') ? 'Applications reviewed' : 'Applications approved'}</h2>
+        <p>Each date period becomes a separate application. Command staff review each period separately.</p>
+        <div className="public-batch-status-list">{applicationStatuses.map((application) => <article className="public-batch-status-card" key={application.id}><div><b>{leaveLabel(application.leave_type)}</b><span>{niceDate(application.start_date)} – {niceDate(application.end_date)}</span><small>{application.id}</small></div><span className={`status-pill ${application.status.toLowerCase()}`}>{application.status}</span>{application.remarks && <p>{application.remarks}</p>}</article>)}</div>
+        {statusError && <ErrorText>{statusError}</ErrorText>}
+        {(!applicationStatuses.length || applicationStatuses.some((application) => application.status === 'PENDING')) && <button className="button secondary" type="button" disabled={statusLoading} onClick={() => void loadApplicationStatus(references)}>{statusLoading ? 'Checking…' : 'Check status'}</button>}
+        {applicationStatuses.length === references.length && applicationStatuses.every((application) => application.status !== 'PENDING') && <button className="button primary" onClick={reset}>Apply again</button>}
+      </div> : <form className="public-form" onSubmit={(event) => void submit(event)}>
+        <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label></div>
+        <div className="public-calendar-sections">
+          <PublicLeaveCalendarSection type="E_L" periods={periods.filter((period) => period.leave_type === 'E_L')} quota={policy?.el_quota ?? 60} year={policy?.leave_year ?? new Date().getFullYear()} onAdd={() => addPeriod('E_L')} onUpdate={updatePeriod} onRemove={(id) => setPeriods((current) => current.filter((period) => period.id !== id))} />
+          <PublicLeaveCalendarSection type="C_L" periods={periods.filter((period) => period.leave_type === 'C_L')} quota={policy?.cl_quota ?? 60} year={policy?.leave_year ?? new Date().getFullYear()} onAdd={() => addPeriod('C_L')} onUpdate={updatePeriod} onRemove={(id) => setPeriods((current) => current.filter((period) => period.id !== id))} />
+        </div>
+        <p className="public-period-help">Each date range is sent as its own application for separate command review. You can select periods across different months.</p>
         <label>Reason (optional)<textarea rows={3} maxLength={1000} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
         <label className="public-checkbox"><input type="checkbox" checked={form.govt_ticket} onChange={(e) => setForm({ ...form, govt_ticket: e.target.checked })} /> Government ticket required</label>
         {form.govt_ticket && <div className="rail-ticket-details">
@@ -408,7 +448,7 @@ function PublicLeavePortal() {
           <div className="public-field-grid"><label>Mode of transport<select value="RAIL" disabled><option value="RAIL">Rail</option></select></label></div>
           <RailTrainOptions title="Outbound train options" options={form.ticket_trains} onChange={(ticket_trains) => setForm({ ...form, ticket_trains })} />
           <label className="public-checkbox return-ticket-toggle"><input type="checkbox" checked={form.return_ticket} onChange={(e) => setForm({ ...form, return_ticket: e.target.checked })} /><span>Return ticket required</span></label>
-          {form.return_ticket && <div className="return-ticket-details"><h3>Return journey</h3><div className="public-field-grid"><label>Return date<input required type="date" min={(form.leave_type === 'E_L' || form.leave_type === 'C_L' ? leaveDates[form.leave_type].end_date || leaveDates[form.leave_type].start_date : '') || dateInputValue(new Date())} value={form.return_ticket_date} onChange={(e) => setForm({ ...form, return_ticket_date: e.target.value })} /></label></div><RailTrainOptions title="Return train options" options={form.return_trains} onChange={(return_trains) => setForm({ ...form, return_trains })} /></div>}
+          {form.return_ticket && <div className="return-ticket-details"><h3>Return journey</h3><div className="public-field-grid"><label>Return date<input required type="date" min={periods.reduce((latest, period) => period.end_date > latest ? period.end_date : latest, dateInputValue(new Date()))} value={form.return_ticket_date} onChange={(e) => setForm({ ...form, return_ticket_date: e.target.value })} /></label></div><RailTrainOptions title="Return train options" options={form.return_trains} onChange={(return_trains) => setForm({ ...form, return_trains })} /></div>}
         </div>}
         <ErrorText>{error}</ErrorText><button className="button primary public-submit" disabled={busy || !policy}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrow" /></button><p className="public-privacy"><Icon name="shield" /> Your details are shared with authorized command staff to process this leave application.</p>
       </form>}

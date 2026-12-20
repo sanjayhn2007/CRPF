@@ -181,6 +181,28 @@ tbody tr:last-child td { border-bottom: 0; }
 .rail-add-train > span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #e8f3e9; color: #176341; font-size: 18px; line-height: 1; }
 .rail-add-train:disabled { opacity: .55; cursor: not-allowed; }
 .rail-options-limit { margin-top: -6px; }
+.leave-calendar-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.leave-calendar-summary p { margin: 0; color: #748075; font-size: 12px; }
+.leave-calendar-summary b { color: #315c40; font-size: 12px; }
+.leave-period-list { display: grid; gap: 10px; }
+.leave-period-card { display: grid; gap: 10px; padding: 12px; border: 1px solid #dfe7dc; border-radius: 10px; background: #fff; }
+.leave-period-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.leave-period-heading b { color: #354b39; font-size: 12px; }
+.leave-period-heading > span { color: #6c796d; font-size: 11px; }
+.leave-period-heading .rail-remove-option { position: static; margin-left: auto; }
+.add-leave-period { justify-self: start; min-height: 38px; margin-top: 10px; gap: 7px; }
+.add-leave-period > span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #e8f3e9; color: #176341; font-size: 18px; line-height: 1; }
+.leave-quota-error { margin: 2px 0 0; color: #a33c32; font-size: 12px; line-height: 1.5; }
+.public-calendar-sections { display: grid; gap: 14px; }
+.public-period-help { margin: -2px 0 2px; color: #718075; font-size: 12px; line-height: 1.55; }
+.public-batch-status { display: grid; justify-items: center; gap: 10px; }
+.public-batch-status-list { display: grid; gap: 8px; width: min(100%, 620px); margin: 8px auto 10px; text-align: left; }
+.public-batch-status-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 12px; border: 1px solid #e1e9e0; border-radius: 9px; background: #fafcf9; }
+.public-batch-status-card > div { display: grid; gap: 3px; min-width: 0; }
+.public-batch-status-card b { color: #2d4634; font-size: 12px; }
+.public-batch-status-card span { color: #718075; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.public-batch-status-card small { color: #8a958b; font-size: 9px; overflow-wrap: anywhere; }
+.public-batch-status-card > p { grid-column: 1 / -1; margin: 0; padding-top: 6px; border-top: 1px solid #e5ebe3; color: #58685b; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .return-ticket-toggle { margin-top: 2px; font-weight: 700; }
 .return-ticket-details { display: grid; gap: 12px; padding: 14px; border: 1px solid #e3e7d5; border-radius: 10px; background: #fffdf5; }
 .rail-review-details { display: grid; gap: 10px; margin-top: 10px; }
