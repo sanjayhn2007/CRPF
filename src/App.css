@@ -135,6 +135,12 @@ tbody tr:last-child td { border-bottom: 0; }
 .public-form input:focus, .public-form select:focus, .public-form textarea:focus { border-color: #2a8058; box-shadow: 0 0 0 3px #2a80581c; }
 .public-form .public-checkbox { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid #e6ebe4; border-radius: 8px; background: #fafbf9; }
 .public-form .public-checkbox input { width: 17px; height: 17px; accent-color: #176246; }
+.public-leave-calendar { min-width: 0; margin: 0; padding: 16px; border: 1px solid #dce7df; border-radius: 10px; background: #f8fbf8; }
+.public-leave-calendar.casual { border-color: #ebdfc5; background: #fdfbf6; }
+.public-leave-calendar legend { padding: 0 7px; color: #176246; font-size: 13px; font-weight: 800; }
+.public-leave-calendar.casual legend { color: #8a692d; }
+.public-leave-calendar > p { margin: 0 0 13px; color: #758078; font-size: 12px; line-height: 1.5; }
+.public-leave-calendar .public-field-grid { gap: 12px; }
 .ticket-fields { padding: 14px; background: #f7f9f6; border-radius: 9px; }
 .public-submit { justify-self: start; min-width: 210px; min-height: 44px; background: #176447 !important; }
 .public-privacy { display: flex; align-items: center; gap: 8px; margin: -5px 0 0; color: #77847a; font-size: 10px; line-height: 1.5; }

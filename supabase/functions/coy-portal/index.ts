@@ -129,6 +129,9 @@ Deno.serve(async (req: Request) => {
 
     if (op === 'submit_guest_leave') {
       const input = body.application ?? {}
+      if (!['E_L', 'C_L'].includes(String(input.leave_type ?? ''))) {
+        return response({ error: 'Choose Earned Leave (E/L) or Casual Leave (C/L).' }, 400)
+      }
       if (Boolean(input.govt_ticket) && input.ticket_mode !== 'RAIL') {
         return response({ error: 'Government ticket transport is limited to Rail.' }, 400)
       }
