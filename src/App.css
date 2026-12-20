@@ -203,6 +203,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .public-batch-status-card span { color: #718075; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .public-batch-status-card small { color: #8a958b; font-size: 9px; overflow-wrap: anywhere; }
 .public-batch-status-card > p { grid-column: 1 / -1; margin: 0; padding-top: 6px; border-top: 1px solid #e5ebe3; color: #58685b; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.public-status-lookup { display: flex; align-items: end; gap: 10px; margin: 14px 0; padding: 14px; border: 1px solid #e1e9e0; border-radius: 10px; background: #fafcf9; }
+.public-status-lookup label { display: grid; flex: 1; gap: 6px; color: #425548; font-size: 11px; font-weight: 700; }
+.public-status-lookup input { width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid #d8e1d8; border-radius: 7px; background: white; color: #26392d; }
 .return-ticket-toggle { margin-top: 2px; font-weight: 700; }
 .return-ticket-details { display: grid; gap: 12px; padding: 14px; border: 1px solid #e3e7d5; border-radius: 10px; background: #fffdf5; }
 .rail-review-details { display: grid; gap: 10px; margin-top: 10px; }
@@ -231,6 +234,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .public-form-wrap { width: calc(100% - 24px); margin: 14px auto 24px; padding: 20px 16px; border-radius: 11px; }
   .public-form-heading { display: grid; gap: 12px; align-items: start; }
   .public-form-heading h2 { font-size: 21px; }
+  .public-status-lookup { align-items: stretch; flex-direction: column; }
   .quota-note { justify-self: start; white-space: normal; }
   .public-field-grid { grid-template-columns: minmax(0,1fr); gap: 13px; }
   .public-submit { width: 100%; }

@@ -13,6 +13,10 @@ const secretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'
 const admin = createClient(projectUrl, secretKey, { auth: { autoRefreshToken: false, persistSession: false } })
 const publicClient = createClient(projectUrl, publicKey, { auth: { autoRefreshToken: false, persistSession: false } })
 const ranks = new Set(['INSP', 'SI', 'ASI', 'HC', 'CT'])
+const daysFor = (start: string, end: string) => {
+  const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
+  return Number.isFinite(first) && Number.isFinite(last) && last >= first ? Math.floor((last - first) / 86_400_000) + 1 : 0
+}
 
 type UserInput = { fno: string; rank: string; full_name: string; platoon?: string }
 type RailTrainInput = { from: string; to: string; train_number: string; train_name: string; coach: string; serial: string }
@@ -124,20 +128,17 @@ Deno.serve(async (req: Request) => {
     if (op === 'public_policy') {
       const { data, error } = await admin.from('leave_policy').select('leave_year,el_quota,cl_quota').eq('id', true).single()
       if (error || !data) throw error ?? new Error('Leave policy is not configured')
-      return response({ policy: data })
+      return response({ policy: { ...data, cl_quota: 15 } })
     }
 
     if (op === 'guest_leave_status') {
-      const ids = Array.isArray(body.application_ids) ? body.application_ids.map(String) : [String(body.application_id ?? '')]
-      if (!ids.length || ids.length > 120 || ids.some((id) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) {
-        return response({ error: 'Application reference is invalid.' }, 400)
-      }
+      const fno = String(body.fno ?? '').trim().toUpperCase()
+      if (!/^[A-Z0-9/-]{1,24}$/.test(fno)) return response({ error: 'Enter a valid Force Number.' }, 400)
       const { data, error } = await admin.from('leave_applications')
-        .select('id,status,remarks,start_date,end_date,leave_type')
-        .in('id', ids).is('profile_id', null)
+        .select('id,status,remarks,start_date,end_date,leave_type,onward_ticket_date,return_ticket_date')
+        .ilike('fno', fno).order('created_at', { ascending: false }).limit(120)
       if (error) throw error
-      if (!data || data.length !== ids.length) return response({ error: 'Application not found. Check the reference on this device.' }, 404)
-      return response({ applications: data, application: ids.length === 1 ? data[0] : undefined })
+      return response({ applications: data ?? [] })
     }
 
     if (op === 'submit_guest_leave_batch') {
@@ -147,16 +148,13 @@ Deno.serve(async (req: Request) => {
       const validPeriods = periods.map((period: Record<string, unknown>) => ({
         leave_type: String(period?.leave_type ?? ''), start_date: String(period?.start_date ?? ''), end_date: String(period?.end_date ?? ''),
       }))
-      const daysFor = (start: string, end: string) => {
-        const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
-        return Number.isFinite(first) && Number.isFinite(last) && last >= first ? Math.floor((last - first) / 86_400_000) + 1 : 0
-      }
       if (validPeriods.some((period) => !['E_L', 'C_L'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date))) {
         return response({ error: 'Choose valid Earned Leave or Casual Leave dates.' }, 400)
       }
       const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && (!outboundTrains || input.ticket_mode !== 'RAIL')) return response({ error: 'Add complete rail train options.' }, 400)
       const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
+      if (input.govt_ticket && (!input.onward_ticket_date || !outboundTrains)) return response({ error: 'Add an onward journey date and complete outbound train options.' }, 400)
       if (input.return_ticket && (!input.govt_ticket || !input.return_ticket_date || !returnTrains)) return response({ error: 'Add a return date and complete return train options.' }, 400)
       const totals = validPeriods.reduce((sum, period) => {
         const days = daysFor(period.start_date, period.end_date)
@@ -166,11 +164,12 @@ Deno.serve(async (req: Request) => {
       }, { el: 0, cl: 0 })
       const { data: policy, error: policyError } = await admin.from('leave_policy').select('leave_year,el_quota,cl_quota').eq('id', true).single()
       if (policyError || !policy) throw policyError ?? new Error('Leave policy is not configured')
-      if (totals.el > policy.el_quota || totals.cl > policy.cl_quota) return response({ error: `Selected periods exceed the annual balance. E/L: ${totals.el}/${policy.el_quota}, C/L: ${totals.cl}/${policy.cl_quota}.` }, 400)
+      const clQuota = Math.min(Number(policy.cl_quota) || 15, 15)
+      if (totals.el > policy.el_quota || totals.cl > clQuota) return response({ error: `Selected periods exceed the annual balance. E/L: ${totals.el}/${policy.el_quota}, C/L: ${totals.cl}/${clQuota}.` }, 400)
       const { data: applicationIds, error } = await admin.rpc('submit_guest_leave_batch', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_contact: input.contact, p_reason: input.reason ?? '', p_periods: validPeriods,
-        p_ticket: Boolean(input.govt_ticket), p_ticket_trains: outboundTrains,
+        p_ticket: Boolean(input.govt_ticket), p_ticket_trains: outboundTrains, p_onward_ticket_date: input.onward_ticket_date ?? null,
         p_return_ticket: Boolean(input.return_ticket), p_return_ticket_date: input.return_ticket_date ?? null,
         p_return_trains: returnTrains,
       })
@@ -190,14 +189,22 @@ Deno.serve(async (req: Request) => {
       const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Add at least one complete rail route, train number, train name and coach option.' }, 400)
       const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
+      if (input.govt_ticket && (!input.onward_ticket_date || !outboundTrains)) return response({ error: 'Add an onward journey date and complete outbound train options.' }, 400)
       if (input.return_ticket && (!input.govt_ticket || !input.return_ticket_date || !returnTrains)) {
         return response({ error: 'Add a return date and at least one complete return train option.' }, 400)
+      }
+      const { data: policy, error: policyError } = await admin.from('leave_policy').select('el_quota,cl_quota').eq('id', true).single()
+      if (policyError || !policy) throw policyError ?? new Error('Leave policy is not configured')
+      const requestedDays = daysFor(String(input.start_date ?? ''), String(input.end_date ?? ''))
+      const clQuota = Math.min(Number(policy.cl_quota) || 15, 15)
+      if (!requestedDays || (input.leave_type === 'C_L' && requestedDays > clQuota) || (input.leave_type === 'E_L' && requestedDays > policy.el_quota)) {
+        return response({ error: `Requested dates exceed the annual balance. E/L: ${policy.el_quota}, C/L: ${clQuota}.` }, 400)
       }
       const { data: applicationId, error } = await admin.rpc('submit_guest_leave_with_trains', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,
         p_contact: input.contact, p_reason: input.reason ?? '', p_ticket: Boolean(input.govt_ticket),
-        p_ticket_trains: outboundTrains, p_return_ticket: Boolean(input.return_ticket),
+        p_ticket_trains: outboundTrains, p_onward_ticket_date: input.onward_ticket_date ?? null, p_return_ticket: Boolean(input.return_ticket),
         p_return_ticket_date: input.return_ticket_date ?? null, p_return_trains: returnTrains,
       })
       if (error) throw error
@@ -270,7 +277,7 @@ Deno.serve(async (req: Request) => {
         profile: item.profile_id ? ((profileById.get(item.profile_id) as { fno: string; full_name: string; rank: string } | undefined) ?? null) : null,
       }))
       return response({
-        policy: policyRes.data,
+        policy: { ...policyRes.data, cl_quota: 15 },
         leaves,
         requests,
         profiles: profilesRes.data ?? [],
