@@ -168,6 +168,19 @@ tbody tr:last-child td { border-bottom: 0; }
 .rail-ticket-heading { display: grid; gap: 4px; }
 .rail-ticket-heading b, .return-ticket-details h3 { margin: 0; color: #185e42; font-size: 14px; }
 .rail-ticket-heading span { color: #718074; font-size: 12px; line-height: 1.5; }
+.rail-options-section { display: grid; gap: 10px; min-width: 0; }
+.rail-options-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.rail-options-heading h3 { margin: 0; color: #244c37; font-size: 13px; }
+.rail-options-heading span, .rail-options-limit { color: #768276; font-size: 11px; line-height: 1.45; }
+.rail-options-list { display: grid; gap: 10px; }
+.rail-option-card { position: relative; min-width: 0; margin: 0; padding: 16px; border: 1px solid #dfe7dc; border-radius: 10px; background: #fff; }
+.rail-option-card legend { padding: 0 6px; color: #58695b; font-size: 11px; font-weight: 750; }
+.rail-option-card .public-field-grid { margin-top: 2px; }
+.rail-remove-option { position: absolute; top: 10px; right: 12px; padding: 4px 7px; border: 0; background: transparent; color: #a24438; font-size: 11px; font-weight: 700; cursor: pointer; }
+.rail-add-train { justify-self: start; min-height: 38px; gap: 7px; }
+.rail-add-train > span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #e8f3e9; color: #176341; font-size: 18px; line-height: 1; }
+.rail-add-train:disabled { opacity: .55; cursor: not-allowed; }
+.rail-options-limit { margin-top: -6px; }
 .return-ticket-toggle { margin-top: 2px; font-weight: 700; }
 .return-ticket-details { display: grid; gap: 12px; padding: 14px; border: 1px solid #e3e7d5; border-radius: 10px; background: #fffdf5; }
 .rail-review-details { display: grid; gap: 10px; margin-top: 10px; }

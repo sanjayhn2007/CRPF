@@ -15,7 +15,20 @@ const publicClient = createClient(projectUrl, publicKey, { auth: { autoRefreshTo
 const ranks = new Set(['INSP', 'SI', 'ASI', 'HC', 'CT'])
 
 type UserInput = { fno: string; rank: string; full_name: string; platoon?: string }
+type RailTrainInput = { from: string; to: string; train_number: string; train_name: string; coach: string; serial: string }
 type Actor = { id: string; fno: string; role: string; status: string }
+
+function normalizeRailTrains(value: unknown): RailTrainInput[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 8) return null
+  const trains = value.map((item) => ({
+    from: String(item?.from ?? '').trim(), to: String(item?.to ?? '').trim(),
+    train_number: String(item?.train_number ?? '').trim(), train_name: String(item?.train_name ?? '').trim(),
+    coach: String(item?.coach ?? '').trim(), serial: String(item?.serial ?? '').trim(),
+  }))
+  return trains.every((train) => train.from.length > 0 && train.from.length <= 100 && train.to.length > 0 && train.to.length <= 100
+    && train.train_number.length > 0 && train.train_number.length <= 20 && train.train_name.length > 0 && train.train_name.length <= 100
+    && ['1AC', '2AC', '3AC'].includes(train.coach) && train.serial.length <= 50) ? trains : null
+}
 
 function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
@@ -135,24 +148,18 @@ Deno.serve(async (req: Request) => {
       if (Boolean(input.govt_ticket) && input.ticket_mode !== 'RAIL') {
         return response({ error: 'Government ticket transport is limited to Rail.' }, 400)
       }
-      if (Boolean(input.govt_ticket) && (!input.ticket_from || !input.ticket_to || !input.ticket_train_number || !input.ticket_train_name || !['1AC', '2AC', '3AC'].includes(input.ticket_coach))) {
-        return response({ error: 'Enter the rail route, train number, train name and coach class.' }, 400)
+      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
+      if (input.govt_ticket && !outboundTrains) return response({ error: 'Add at least one complete rail route, train number, train name and coach option.' }, 400)
+      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
+      if (input.return_ticket && (!input.govt_ticket || !input.return_ticket_date || !returnTrains)) {
+        return response({ error: 'Add a return date and at least one complete return train option.' }, 400)
       }
-      if (Boolean(input.return_ticket) && (!input.govt_ticket || !input.return_ticket_date || !input.return_ticket_from || !input.return_ticket_to || !input.return_train_number || !input.return_train_name || !['1AC', '2AC', '3AC'].includes(input.return_ticket_coach))) {
-        return response({ error: 'Enter complete return train, route, date and coach details.' }, 400)
-      }
-      const { data: applicationId, error } = await admin.rpc('submit_guest_leave_with_train', {
+      const { data: applicationId, error } = await admin.rpc('submit_guest_leave_with_trains', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,
         p_contact: input.contact, p_reason: input.reason ?? '', p_ticket: Boolean(input.govt_ticket),
-        p_ticket_mode: input.ticket_mode ?? null, p_ticket_from: input.ticket_from ?? null,
-        p_ticket_to: input.ticket_to ?? null, p_ticket_serial: input.ticket_serial ?? null,
-        p_ticket_train_number: input.ticket_train_number ?? null, p_ticket_train_name: input.ticket_train_name ?? null,
-        p_ticket_coach: input.ticket_coach ?? null, p_return_ticket: Boolean(input.return_ticket),
-        p_return_ticket_date: input.return_ticket_date ?? null, p_return_ticket_from: input.return_ticket_from ?? null,
-        p_return_ticket_to: input.return_ticket_to ?? null, p_return_ticket_serial: input.return_ticket_serial ?? null,
-        p_return_train_number: input.return_train_number ?? null, p_return_train_name: input.return_train_name ?? null,
-        p_return_ticket_coach: input.return_ticket_coach ?? null,
+        p_ticket_trains: outboundTrains, p_return_ticket: Boolean(input.return_ticket),
+        p_return_ticket_date: input.return_ticket_date ?? null, p_return_trains: returnTrains,
       })
       if (error) throw error
       await log(null, 'GUEST_LEAVE_SUBMITTED', String(input.fno ?? '').toUpperCase(), null, { application_id: applicationId })
