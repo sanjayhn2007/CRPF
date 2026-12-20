@@ -19,7 +19,7 @@ const daysFor = (start: string, end: string) => {
 }
 
 type UserInput = { fno: string; rank: string; full_name: string; platoon?: string }
-type RailTrainInput = { from: string; to: string; train_number: string; train_name: string; coach: string; serial: string }
+type RailTrainInput = { from: string; to: string; train_number: string; train_name: string; coach: string; serial: string; journey_date: string }
 type Actor = { id: string; fno: string; role: string; status: string }
 
 function normalizeRailTrains(value: unknown): RailTrainInput[] | null {
@@ -27,11 +27,12 @@ function normalizeRailTrains(value: unknown): RailTrainInput[] | null {
   const trains = value.map((item) => ({
     from: String(item?.from ?? '').trim(), to: String(item?.to ?? '').trim(),
     train_number: String(item?.train_number ?? '').trim(), train_name: String(item?.train_name ?? '').trim(),
-    coach: String(item?.coach ?? '').trim(), serial: String(item?.serial ?? '').trim(),
+    coach: String(item?.coach ?? '').trim(), serial: String(item?.serial ?? '').trim(), journey_date: String(item?.journey_date ?? '').trim(),
   }))
   return trains.every((train) => train.from.length > 0 && train.from.length <= 100 && train.to.length > 0 && train.to.length <= 100
     && train.train_number.length > 0 && train.train_number.length <= 20 && train.train_name.length > 0 && train.train_name.length <= 100
-    && ['1AC', '2AC', '3AC'].includes(train.coach) && train.serial.length <= 50) ? trains : null
+    && ['1AC', '2AC', '3AC'].includes(train.coach) && train.serial.length <= 50
+    && /^\d{4}-\d{2}-\d{2}$/.test(train.journey_date) && Number.isFinite(Date.parse(`${train.journey_date}T00:00:00Z`))) ? trains : null
 }
 
 function response(body: unknown, status = 200) {
@@ -154,8 +155,8 @@ Deno.serve(async (req: Request) => {
       const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && (!outboundTrains || input.ticket_mode !== 'RAIL')) return response({ error: 'Add complete rail train options.' }, 400)
       const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
-      if (input.govt_ticket && (!input.onward_ticket_date || !outboundTrains)) return response({ error: 'Add an onward journey date and complete outbound train options.' }, 400)
-      if (input.return_ticket && (!input.govt_ticket || !input.return_ticket_date || !returnTrains)) return response({ error: 'Add a return date and complete return train options.' }, 400)
+      if (input.govt_ticket && !outboundTrains) return response({ error: 'Choose a journey date and complete every outbound train option.' }, 400)
+      if (input.return_ticket && (!input.govt_ticket || !returnTrains)) return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
       const totals = validPeriods.reduce((sum, period) => {
         const days = daysFor(period.start_date, period.end_date)
         if (period.leave_type === 'E_L') sum.el += days
@@ -169,8 +170,8 @@ Deno.serve(async (req: Request) => {
       const { data: applicationIds, error } = await admin.rpc('submit_guest_leave_batch', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_contact: input.contact, p_reason: input.reason ?? '', p_periods: validPeriods,
-        p_ticket: Boolean(input.govt_ticket), p_ticket_trains: outboundTrains, p_onward_ticket_date: input.onward_ticket_date ?? null,
-        p_return_ticket: Boolean(input.return_ticket), p_return_ticket_date: input.return_ticket_date ?? null,
+        p_ticket: Boolean(input.govt_ticket), p_ticket_trains: outboundTrains, p_onward_ticket_date: outboundTrains?.[0]?.journey_date ?? null,
+        p_return_ticket: Boolean(input.return_ticket), p_return_ticket_date: returnTrains?.[0]?.journey_date ?? null,
         p_return_trains: returnTrains,
       })
       if (error) throw error
@@ -189,9 +190,9 @@ Deno.serve(async (req: Request) => {
       const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Add at least one complete rail route, train number, train name and coach option.' }, 400)
       const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
-      if (input.govt_ticket && (!input.onward_ticket_date || !outboundTrains)) return response({ error: 'Add an onward journey date and complete outbound train options.' }, 400)
-      if (input.return_ticket && (!input.govt_ticket || !input.return_ticket_date || !returnTrains)) {
-        return response({ error: 'Add a return date and at least one complete return train option.' }, 400)
+      if (input.govt_ticket && !outboundTrains) return response({ error: 'Choose a journey date and complete every outbound train option.' }, 400)
+      if (input.return_ticket && (!input.govt_ticket || !returnTrains)) {
+        return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
       }
       const { data: policy, error: policyError } = await admin.from('leave_policy').select('el_quota,cl_quota').eq('id', true).single()
       if (policyError || !policy) throw policyError ?? new Error('Leave policy is not configured')
@@ -204,8 +205,8 @@ Deno.serve(async (req: Request) => {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,
         p_contact: input.contact, p_reason: input.reason ?? '', p_ticket: Boolean(input.govt_ticket),
-        p_ticket_trains: outboundTrains, p_onward_ticket_date: input.onward_ticket_date ?? null, p_return_ticket: Boolean(input.return_ticket),
-        p_return_ticket_date: input.return_ticket_date ?? null, p_return_trains: returnTrains,
+        p_ticket_trains: outboundTrains, p_onward_ticket_date: outboundTrains?.[0]?.journey_date ?? null, p_return_ticket: Boolean(input.return_ticket),
+        p_return_ticket_date: returnTrains?.[0]?.journey_date ?? null, p_return_trains: returnTrains,
       })
       if (error) throw error
       await log(null, 'GUEST_LEAVE_SUBMITTED', String(input.fno ?? '').toUpperCase(), null, { application_id: applicationId })

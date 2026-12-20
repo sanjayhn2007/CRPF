@@ -14,7 +14,7 @@ type Profile = {
   base_el_used: number; base_cl_used: number; base_pre_june_days: number; balance_year: number; force_change_password: boolean; failed_login_attempts: number; deleted_at?: string | null
 }
 type PersonnelEntry = Pick<Profile, 'id' | 'fno' | 'rank' | 'full_name' | 'platoon'>
-type RailTrainOption = { id: string; from: string; to: string; train_number: string; train_name: string; coach: string; serial: string }
+type RailTrainOption = { id: string; from: string; to: string; train_number: string; train_name: string; coach: string; serial: string; journey_date?: string }
 type LeavePeriodDraft = { id: string; leave_type: 'E_L' | 'C_L'; start_date: string; end_date: string }
 const createInitialLeavePeriods = (): LeavePeriodDraft[] => [
   { id: crypto.randomUUID(), leave_type: 'E_L', start_date: '', end_date: '' },
@@ -67,18 +67,18 @@ const requestTypes: Record<string, string> = {
 }
 const niceDate = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 const dateInputValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-const createRailTrain = (): RailTrainOption => ({ id: crypto.randomUUID(), from: '', to: '', train_number: '', train_name: '', coach: '', serial: '' })
-const railTrainSummary = (train: Partial<RailTrainOption>) => `${train.from ?? ''} → ${train.to ?? ''} · ${train.train_number ?? ''} · ${train.train_name ?? ''} · ${train.coach ?? ''}${train.serial ? ` · PNR ${train.serial}` : ''}`
+const createRailTrain = (): RailTrainOption => ({ id: crypto.randomUUID(), from: '', to: '', train_number: '', train_name: '', coach: '', serial: '', journey_date: '' })
+const railTrainSummary = (train: Partial<RailTrainOption>) => `${train.journey_date ? `${niceDate(train.journey_date)} · ` : ''}${train.from ?? ''} → ${train.to ?? ''} · ${train.train_number ?? ''} · ${train.train_name ?? ''} · ${train.coach ?? ''}${train.serial ? ` · PNR ${train.serial}` : ''}`
 const applicationTrainOptions = (item: Leave, direction: 'outbound' | 'return'): RailTrainOption[] => {
   if (direction === 'outbound' && item.ticket_trains?.length) return item.ticket_trains
   if (direction === 'return' && item.return_trains?.length) return item.return_trains
-  if (direction === 'outbound' && item.ticket_train_number) return [{ id: 'legacy-outbound', from: item.ticket_from ?? '', to: item.ticket_to ?? '', train_number: item.ticket_train_number, train_name: item.ticket_train_name ?? '', coach: item.ticket_coach ?? '', serial: item.ticket_serial ?? '' }]
-  if (direction === 'return' && item.return_train_number) return [{ id: 'legacy-return', from: item.return_ticket_from ?? '', to: item.return_ticket_to ?? '', train_number: item.return_train_number, train_name: item.return_train_name ?? '', coach: item.return_ticket_coach ?? '', serial: item.return_ticket_serial ?? '' }]
+  if (direction === 'outbound' && item.ticket_train_number) return [{ id: 'legacy-outbound', from: item.ticket_from ?? '', to: item.ticket_to ?? '', train_number: item.ticket_train_number, train_name: item.ticket_train_name ?? '', coach: item.ticket_coach ?? '', serial: item.ticket_serial ?? '', journey_date: item.onward_ticket_date ?? '' }]
+  if (direction === 'return' && item.return_train_number) return [{ id: 'legacy-return', from: item.return_ticket_from ?? '', to: item.return_ticket_to ?? '', train_number: item.return_train_number, train_name: item.return_train_name ?? '', coach: item.return_ticket_coach ?? '', serial: item.return_ticket_serial ?? '', journey_date: item.return_ticket_date ?? '' }]
   return []
 }
 const applicationTrainSummary = (item: Leave, direction: 'outbound' | 'return') => applicationTrainOptions(item, direction).map((train, index) => `${index + 1}. ${railTrainSummary(train)}`).join('  |  ')
 const countCalendarDays = (start: string, end: string) => start && end && end >= start ? Math.floor((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1 : 0
-function RailTrainOptions({ title, options, onChange }: { title: string; options: RailTrainOption[]; onChange: (options: RailTrainOption[]) => void }) {
+function RailTrainOptions({ title, options, onChange, minDate = dateInputValue(new Date()) }: { title: string; options: RailTrainOption[]; onChange: (options: RailTrainOption[]) => void; minDate?: string }) {
   const edit = (id: string, key: keyof Omit<RailTrainOption, 'id'>, value: string) => onChange(options.map((option) => option.id === id ? { ...option, [key]: value } : option))
   return <section className="rail-options-section" aria-label={title}>
     <div className="rail-options-heading"><h3>{title}</h3><span>Add each train and route that could work.</span></div>
@@ -88,6 +88,7 @@ function RailTrainOptions({ title, options, onChange }: { title: string; options
       <label>Train number<input required maxLength={20} inputMode="numeric" value={option.train_number} onChange={(event) => edit(option.id, 'train_number', event.target.value)} /></label>
       <label>Train name<input required maxLength={100} value={option.train_name} onChange={(event) => edit(option.id, 'train_name', event.target.value)} /></label>
       <label>Coach class<select required value={option.coach} onChange={(event) => edit(option.id, 'coach', event.target.value)}><option value="">Choose coach</option><option value="1AC">1AC · First AC</option><option value="2AC">2AC · Second AC</option><option value="3AC">3AC · Third AC</option></select></label>
+      <label>Journey date<input required type="date" min={minDate} value={option.journey_date ?? ''} onChange={(event) => edit(option.id, 'journey_date', event.target.value)} /></label>
       <label>Ticket serial / PNR (if issued)<input maxLength={50} value={option.serial} onChange={(event) => edit(option.id, 'serial', event.target.value)} /></label>
     </div></fieldset>)}</div>
     <button type="button" className="button secondary rail-add-train" disabled={options.length >= 8} onClick={() => onChange([...options, createRailTrain()])}><span aria-hidden="true">+</span> Add train option</button>
@@ -366,7 +367,7 @@ function SetupScreen() {
 
 function PublicLeavePortal() {
   const [policy, setPolicy] = useState<{ leave_year: number; el_quota: number; cl_quota: number } | null>(null)
-  const initialForm = () => ({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', onward_ticket_date: '', ticket_trains: [createRailTrain()], return_ticket: false, return_ticket_date: '', return_trains: [createRailTrain()] })
+  const initialForm = () => ({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', ticket_trains: [createRailTrain()], return_ticket: false, return_trains: [createRailTrain()] })
   const [form, setForm] = useState(initialForm)
   const [periods, setPeriods] = useState<LeavePeriodDraft[]>(createInitialLeavePeriods)
   const [busy, setBusy] = useState(false)
@@ -444,10 +445,9 @@ function PublicLeavePortal() {
         {form.govt_ticket && <div className="rail-ticket-details">
           <div className="rail-ticket-heading"><b>Rail ticket details</b><span>Add one or more train and route options for your journey.</span></div>
           <div className="public-field-grid"><label>Mode of transport<select value="RAIL" disabled><option value="RAIL">Rail</option></select></label></div>
-          <div className="public-field-grid"><label>Onward journey date<input required type="date" min={dateInputValue(new Date())} value={form.onward_ticket_date} onChange={(e) => setForm({ ...form, onward_ticket_date: e.target.value })} /></label></div>
           <RailTrainOptions title="Outbound train options" options={form.ticket_trains} onChange={(ticket_trains) => setForm({ ...form, ticket_trains })} />
           <label className="public-checkbox return-ticket-toggle"><input type="checkbox" checked={form.return_ticket} onChange={(e) => setForm({ ...form, return_ticket: e.target.checked })} /><span>Return ticket required</span></label>
-          {form.return_ticket && <div className="return-ticket-details"><h3>Return journey</h3><div className="public-field-grid"><label>Return date<input required type="date" min={periods.reduce((latest, period) => period.end_date > latest ? period.end_date : latest, dateInputValue(new Date()))} value={form.return_ticket_date} onChange={(e) => setForm({ ...form, return_ticket_date: e.target.value })} /></label></div><RailTrainOptions title="Return train options" options={form.return_trains} onChange={(return_trains) => setForm({ ...form, return_trains })} /></div>}
+          {form.return_ticket && <div className="return-ticket-details"><h3>Return journey</h3><RailTrainOptions title="Return train options" options={form.return_trains} minDate={periods.reduce((latest, period) => period.end_date > latest ? period.end_date : latest, dateInputValue(new Date()))} onChange={(return_trains) => setForm({ ...form, return_trains })} /></div>}
         </div>}
         <ErrorText>{error}</ErrorText><button className="button primary public-submit" disabled={busy || !policy}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrow" /></button><p className="public-privacy"><Icon name="shield" /> Your details are shared with authorized command staff to process this leave application.</p>
       </form>
