@@ -407,7 +407,7 @@ function PublicLeavePortal() {
     if (!requested.length) { setError('Add at least one EL or CL date period.'); setBusy(false); return }
     const selected = { E_L: requested.filter((period) => period.leave_type === 'E_L').reduce((sum, period) => sum + countCalendarDays(period.start_date, period.end_date), 0), C_L: requested.filter((period) => period.leave_type === 'C_L').reduce((sum, period) => sum + countCalendarDays(period.start_date, period.end_date), 0) }
     if (!policy || selected.E_L > policy.el_quota || selected.C_L > policy.cl_quota) { setError('The selected dates exceed the annual EL or CL quota.'); setBusy(false); return }
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, onward_ticket_date: form.ticket_trains[0]?.journey_date ?? '', return_ticket_date: form.return_trains[0]?.journey_date ?? '', periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
     if (invokeError || data?.error || !Array.isArray(data?.application_ids) || !data.application_ids.length) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your applications. Check the details and try again.'))
     else {
       const ids = data.application_ids.map(String)
