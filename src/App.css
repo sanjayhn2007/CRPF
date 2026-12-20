@@ -159,6 +159,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .admin-recent-row > div b { color: #354336; font-size: 12px; }
 .admin-recent-row small { color: #78847a; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .admin-recent-row > div small { color: #879188; }
+.admin-recent-row .recent-ticket-summary { color: #4f6956; line-height: 1.5; overflow-wrap: anywhere; }
 .application-meta-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; margin-top: 12px; }
 .application-meta-grid > div { display: grid; gap: 4px; min-width: 0; }
 .application-meta-grid span { color: #8b958b; font-size: 9px; letter-spacing: .4px; }
