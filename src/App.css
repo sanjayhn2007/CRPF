@@ -163,6 +163,17 @@ tbody tr:last-child td { border-bottom: 0; }
 .application-meta-grid > div { display: grid; gap: 4px; min-width: 0; }
 .application-meta-grid span { color: #8b958b; font-size: 9px; letter-spacing: .4px; }
 .application-meta-grid b { color: #455348; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.rail-ticket-details { display: grid; gap: 14px; margin-top: 4px; padding: 16px; border: 1px solid #d9e5da; border-radius: 12px; background: #f8fbf7; }
+.rail-ticket-heading { display: grid; gap: 4px; }
+.rail-ticket-heading b, .return-ticket-details h3 { margin: 0; color: #185e42; font-size: 14px; }
+.rail-ticket-heading span { color: #718074; font-size: 12px; line-height: 1.5; }
+.return-ticket-toggle { margin-top: 2px; font-weight: 700; }
+.return-ticket-details { display: grid; gap: 12px; padding: 14px; border: 1px solid #e3e7d5; border-radius: 10px; background: #fffdf5; }
+.rail-review-details { display: grid; gap: 10px; margin-top: 10px; }
+.rail-review-details > div { display: grid; gap: 4px; padding: 10px 12px; border-left: 3px solid #d38d30; border-radius: 6px; background: #f8faf7; }
+.rail-review-details span { color: #758276; font-size: 9px; font-weight: 800; letter-spacing: .5px; }
+.rail-review-details b { color: #35483a; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.rail-review-details small { color: #69766c; font-size: 11px; }
 .submission-success h2 { margin: 15px 0 6px; font: 800 23px Manrope,sans-serif; }
 .submission-success p { color: #6d7c71; font-size: 12px; line-height: 1.6; }
 .submission-success > strong { display: inline-block; padding: 10px 14px; border: 1px dashed #98b3a0; border-radius: 7px; color: #175b40; font: 700 13px ui-monospace,monospace; overflow-wrap: anywhere; }

@@ -135,12 +135,24 @@ Deno.serve(async (req: Request) => {
       if (Boolean(input.govt_ticket) && input.ticket_mode !== 'RAIL') {
         return response({ error: 'Government ticket transport is limited to Rail.' }, 400)
       }
-      const { data: applicationId, error } = await admin.rpc('submit_guest_leave', {
+      if (Boolean(input.govt_ticket) && (!input.ticket_from || !input.ticket_to || !input.ticket_train_number || !input.ticket_train_name || !['1AC', '2AC', '3AC'].includes(input.ticket_coach))) {
+        return response({ error: 'Enter the rail route, train number, train name and coach class.' }, 400)
+      }
+      if (Boolean(input.return_ticket) && (!input.govt_ticket || !input.return_ticket_date || !input.return_ticket_from || !input.return_ticket_to || !input.return_train_number || !input.return_train_name || !['1AC', '2AC', '3AC'].includes(input.return_ticket_coach))) {
+        return response({ error: 'Enter complete return train, route, date and coach details.' }, 400)
+      }
+      const { data: applicationId, error } = await admin.rpc('submit_guest_leave_with_train', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,
         p_contact: input.contact, p_reason: input.reason ?? '', p_ticket: Boolean(input.govt_ticket),
         p_ticket_mode: input.ticket_mode ?? null, p_ticket_from: input.ticket_from ?? null,
-        p_ticket_to: input.ticket_to ?? null,
+        p_ticket_to: input.ticket_to ?? null, p_ticket_serial: input.ticket_serial ?? null,
+        p_ticket_train_number: input.ticket_train_number ?? null, p_ticket_train_name: input.ticket_train_name ?? null,
+        p_ticket_coach: input.ticket_coach ?? null, p_return_ticket: Boolean(input.return_ticket),
+        p_return_ticket_date: input.return_ticket_date ?? null, p_return_ticket_from: input.return_ticket_from ?? null,
+        p_return_ticket_to: input.return_ticket_to ?? null, p_return_ticket_serial: input.return_ticket_serial ?? null,
+        p_return_train_number: input.return_train_number ?? null, p_return_train_name: input.return_train_name ?? null,
+        p_return_ticket_coach: input.return_ticket_coach ?? null,
       })
       if (error) throw error
       await log(null, 'GUEST_LEAVE_SUBMITTED', String(input.fno ?? '').toUpperCase(), null, { application_id: applicationId })
@@ -152,7 +164,7 @@ Deno.serve(async (req: Request) => {
       if (!/^[A-Z0-9/-]{1,24}$/.test(fno) || typeof body.password !== 'string') return response({ error: 'Enter a valid F/No and password' }, 400)
       const audience = body.audience === 'admin' ? 'admin' : 'user'
       if (audience !== 'admin') return response({ error: 'Personnel use the leave application form. Only administrators sign in.' }, 403)
-      const { data: profile } = await admin.from('profiles').select('id,email,status,failed_login_attempts').eq('fno', fno).maybeSingle()
+      const { data: profile } = await admin.from('profiles').select('id,email,role,status,failed_login_attempts').eq('fno', fno).maybeSingle()
       if (profile?.status === 'LOCKED' || (profile && profile.failed_login_attempts >= 5)) return response({ error: 'Account locked. Ask the admin to unlock it.' }, 423)
       if (profile?.role !== 'ADMIN' || profile.status !== 'ACTIVE') return response({ error: 'Only active administrators can sign in here.' }, 403)
       const { data: authRecord } = await admin.auth.admin.getUserById(profile.id)
