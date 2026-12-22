@@ -15,10 +15,10 @@ type Profile = {
 }
 type PersonnelEntry = Pick<Profile, 'id' | 'fno' | 'rank' | 'full_name' | 'platoon'>
 type RailTrainOption = { id: string; from: string; to: string; train_number: string; train_name: string; coach: string; serial: string; journey_date?: string }
-type LeavePeriodDraft = { id: string; leave_type: 'E_L' | 'C_L' | 'R_H'; start_date: string; end_date: string }
+type LeavePeriodDraft = { id: string; leave_type: 'E_L' | 'C_L' | 'R_H'; start_date: string; end_date: string; requested_days: string }
 const createInitialLeavePeriods = (): LeavePeriodDraft[] => [
-  { id: crypto.randomUUID(), leave_type: 'E_L', start_date: '', end_date: '' },
-  { id: crypto.randomUUID(), leave_type: 'C_L', start_date: '', end_date: '' },
+  { id: crypto.randomUUID(), leave_type: 'E_L', start_date: '', end_date: '', requested_days: '' },
+  { id: crypto.randomUUID(), leave_type: 'C_L', start_date: '', end_date: '', requested_days: '' },
 ]
 type Leave = {
   id: string; profile_id: string | null; fno: string; rank: string; full_name: string; platoon: string; leave_type: string
@@ -111,6 +111,19 @@ const countCalendarDays = (start: string, end: string) => {
   }
   return total
 }
+const endDateForLeaveDays = (start: string, requestedDays: number) => {
+  if (!start || !Number.isInteger(requestedDays) || requestedDays < 1) return ''
+  let stamp = Date.parse(`${start}T00:00:00Z`)
+  let counted = 0
+  while (Number.isFinite(stamp) && counted < requestedDays) {
+    const date = new Date(stamp).toISOString().slice(0, 10)
+    if (!isHolidaySunday(date)) counted += 1
+    if (counted < requestedDays) stamp += 86_400_000
+  }
+  if (!Number.isFinite(stamp)) return ''
+  const end = new Date(stamp).toISOString().slice(0, 10)
+  return end.slice(0, 4) === start.slice(0, 4) ? end : ''
+}
 function PublicHolidayCalendar({ year }: { year: number }) {
   if (year !== 2027) return <p className="holiday-calendar-note">Sunday is excluded from leave days. The supplied GH and RH schedule is for 2027.</p>
   return <section className="public-holiday-calendar" aria-label={`${year} general and restricted holiday calendar`}>
@@ -146,14 +159,14 @@ function RailTrainOptions({ title, options, onChange, minDate = dateInputValue(n
     {options.length >= 8 && <small className="rail-options-limit">You can add up to 8 train options.</small>}
   </section>
 }
-function PublicLeaveCalendarSection({ type, periods, quota, year, onAdd, onUpdate, onRemove }: { type: 'E_L' | 'C_L'; periods: LeavePeriodDraft[]; quota: number; year: number; onAdd: () => void; onUpdate: (id: string, field: 'start_date' | 'end_date', value: string) => void; onRemove: (id: string) => void }) {
+function PublicLeaveCalendarSection({ type, periods, quota, year, onAdd, onUpdate, onRemove }: { type: 'E_L' | 'C_L'; periods: LeavePeriodDraft[]; quota: number; year: number; onAdd: () => void; onUpdate: (id: string, field: 'start_date' | 'requested_days', value: string) => void; onRemove: (id: string) => void }) {
   const casual = type === 'C_L'
   const total = periods.reduce((sum, period) => sum + countCalendarDays(period.start_date, period.end_date), 0)
   const label = casual ? 'Casual Leave' : 'Earned Leave'
   return <fieldset className={`public-leave-calendar ${casual ? 'casual' : 'earned'}`}>
     <legend>{label} calendar ({casual ? 'C/L' : 'E/L'})</legend>
     <div className="leave-calendar-summary"><p>Sundays and GH dates are shown above and excluded from this total.</p><b>{total} / {quota} days selected</b></div>
-    <div className="leave-period-list">{periods.map((period, index) => <div className="leave-period-card" key={period.id}><div className="leave-period-heading"><b>{label} period {index + 1}</b><span>{countCalendarDays(period.start_date, period.end_date)} days</span>{periods.length > 1 && <button type="button" className="rail-remove-option" onClick={() => onRemove(period.id)}>Remove</button>}</div><div className="public-field-grid"><label>From date<input required={Boolean(period.start_date || period.end_date)} type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={period.start_date} onChange={(event) => onUpdate(period.id, 'start_date', event.target.value)} /></label><label>To date<input required={Boolean(period.start_date || period.end_date)} type="date" min={period.start_date || `${year}-01-01`} max={`${year}-12-31`} value={period.end_date} onChange={(event) => onUpdate(period.id, 'end_date', event.target.value)} /></label></div></div>)}</div>
+    <div className="leave-period-list">{periods.map((period, index) => <div className="leave-period-card" key={period.id}><div className="leave-period-heading"><b>{label} period {index + 1}</b><span>{countCalendarDays(period.start_date, period.end_date)} days</span>{periods.length > 1 && <button type="button" className="rail-remove-option" onClick={() => onRemove(period.id)}>Remove</button>}</div><div className="public-field-grid"><label>Leave days<input required={Boolean(period.start_date || period.requested_days)} type="number" inputMode="numeric" min="1" max={quota} step="1" value={period.requested_days} onChange={(event) => onUpdate(period.id, 'requested_days', event.target.value)} /></label><label>From date<input required={Boolean(period.start_date || period.requested_days)} type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={period.start_date} onChange={(event) => onUpdate(period.id, 'start_date', event.target.value)} /></label><label>To date (calculated)<input readOnly aria-readonly="true" type="date" min={period.start_date || `${year}-01-01`} max={`${year}-12-31`} value={period.end_date} /></label></div><small>Sundays and 2027 GH dates do not use leave days. The end date is calculated automatically.</small></div>)}</div>
     <button type="button" className="button secondary add-leave-period" disabled={total >= quota} onClick={onAdd}><span aria-hidden="true">+</span> Add {casual ? 'C/L' : 'E/L'} dates</button>
     {total > quota && <p className="leave-quota-error">The selected periods exceed the {quota}-day annual {casual ? 'C/L' : 'E/L'} quota.</p>}
   </fieldset>
@@ -482,8 +495,15 @@ function PublicLeavePortal() {
     setBusy(false)
   }
   const trackApplications = (event: FormEvent) => { event.preventDefault(); setStatusError(''); setApplicationStatuses([]); setTrackedFno(trackingInput.trim().toUpperCase()) }
-  const addPeriod = (leave_type: LeavePeriodDraft['leave_type']) => setPeriods((current) => [...current, { id: crypto.randomUUID(), leave_type, start_date: '', end_date: '' }])
-  const updatePeriod = (id: string, field: 'start_date' | 'end_date', value: string) => setPeriods((current) => current.map((period) => period.id === id ? { ...period, [field]: value, ...(field === 'start_date' && period.end_date && value > period.end_date ? { end_date: '' } : {}) } : period))
+  const addPeriod = (leave_type: LeavePeriodDraft['leave_type']) => setPeriods((current) => [...current, { id: crypto.randomUUID(), leave_type, start_date: '', end_date: '', requested_days: '' }])
+  const updatePeriod = (id: string, field: 'start_date' | 'requested_days' | 'end_date', value: string) => setPeriods((current) => current.map((period) => {
+    if (period.id !== id) return period
+    const next = { ...period, [field]: value }
+    if (field === 'start_date' || field === 'requested_days') {
+      next.end_date = next.start_date && next.requested_days ? endDateForLeaveDays(next.start_date, Number(next.requested_days)) : ''
+    }
+    return next
+  }))
   return <main className="public-portal">
     <header className="public-header"><a className="public-brand" href="/"><CrpfLogo /><span><b>CRPF · COY LEAVE</b><small>PERSONNEL SERVICES</small></span></a><div className="public-header-actions"><LanguageToggle /><a className="admin-entry" href="/admin/login">Administrator sign in</a></div></header>
     <section className="public-hero"><div className="public-hero-copy"><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1>Leave services,<br /><em>with clarity and care.</em></h1><p>A simple service for personnel to apply for leave. No account or password is needed.</p></div><CrpfLogo className="public-hero-emblem" /></section>
