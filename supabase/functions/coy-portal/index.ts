@@ -38,12 +38,12 @@ type UserInput = { fno: string; rank: string; full_name: string; platoon?: strin
 type RailTrainInput = { from: string; to: string; train_number: string; train_name: string; coach: string; serial: string; journey_date: string }
 type Actor = { id: string; fno: string; role: string; status: string }
 
-function normalizeRailTrains(value: unknown): RailTrainInput[] | null {
+function normalizeRailTrains(value: unknown, fallbackDate = ''): RailTrainInput[] | null {
   if (!Array.isArray(value) || value.length < 1 || value.length > 8) return null
   const trains = value.map((item) => ({
     from: String(item?.from ?? '').trim(), to: String(item?.to ?? '').trim(),
     train_number: String(item?.train_number ?? '').trim(), train_name: String(item?.train_name ?? '').trim(),
-    coach: String(item?.coach ?? '').trim(), serial: String(item?.serial ?? '').trim(), journey_date: String(item?.journey_date ?? '').trim(),
+    coach: String(item?.coach ?? '').trim(), serial: String(item?.serial ?? '').trim(), journey_date: String(item?.journey_date || fallbackDate).trim(),
   }))
   return trains.every((train) => train.from.length > 0 && train.from.length <= 100 && train.to.length > 0 && train.to.length <= 100
     && train.train_number.length > 0 && train.train_number.length <= 20 && train.train_name.length > 0 && train.train_name.length <= 100
@@ -172,9 +172,13 @@ Deno.serve(async (req: Request) => {
       if (validPeriods.filter((period) => period.leave_type === 'R_H').length > 2) return response({ error: 'Each person may select up to two R/H dates per year.' }, 400)
       const rhDates = validPeriods.filter((period) => period.leave_type === 'R_H').map((period) => period.start_date)
       if (validPeriods.some((period) => period.leave_type !== 'R_H' && rhDates.some((date) => date >= period.start_date && date <= period.end_date))) return response({ error: 'An R/H date cannot overlap an E/L or C/L period.' }, 400)
-      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
+      const firstLeaveDate = validPeriods.map((period) => period.start_date).sort()[0] ?? ''
+      const lastLeaveDate = validPeriods.map((period) => period.end_date).sort().at(-1) ?? ''
+      const validTicketDirections = new Set(['DUTY_TO_HOME', 'HOME_TO_DUTY', 'BOTH'])
+      if (input.govt_ticket && (!validTicketDirections.has(String(input.flp_direction ?? '')) || !validTicketDirections.has(String(input.adflp_direction ?? '')))) return response({ error: 'Choose FLP and ADFLP journey directions.' }, 400)
+      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains, firstLeaveDate) : []
       if (input.govt_ticket && (!outboundTrains || input.ticket_mode !== 'RAIL')) return response({ error: 'Add complete rail train options.' }, 400)
-      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
+      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains, lastLeaveDate) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Choose a journey date and complete every outbound train option.' }, 400)
       if (input.return_ticket && (!input.govt_ticket || !returnTrains)) return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
       const totals = validPeriods.reduce((sum, period) => {
@@ -195,6 +199,12 @@ Deno.serve(async (req: Request) => {
         p_return_trains: returnTrains,
       })
       if (error) throw error
+      if (input.govt_ticket && Array.isArray(applicationIds) && applicationIds.length) {
+        const { error: directionError } = await admin.from('leave_applications').update({
+          flp_direction: input.flp_direction, adflp_direction: input.adflp_direction,
+        }).in('id', applicationIds)
+        if (directionError) throw directionError
+      }
       await log(null, 'GUEST_LEAVE_BATCH_SUBMITTED', String(input.fno ?? '').toUpperCase(), null, { application_ids: applicationIds, periods: validPeriods.length })
       return response({ application_ids: applicationIds })
     }
@@ -207,9 +217,9 @@ Deno.serve(async (req: Request) => {
       if (Boolean(input.govt_ticket) && input.ticket_mode !== 'RAIL') {
         return response({ error: 'Government ticket transport is limited to Rail.' }, 400)
       }
-      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
+      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains, String(input.start_date ?? '')) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Add at least one complete rail route, train number, train name and coach option.' }, 400)
-      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
+      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains, String(input.end_date ?? '')) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Choose a journey date and complete every outbound train option.' }, 400)
       if (input.return_ticket && (!input.govt_ticket || !returnTrains)) {
         return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
