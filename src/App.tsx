@@ -15,7 +15,7 @@ type Profile = {
 }
 type PersonnelEntry = Pick<Profile, 'id' | 'fno' | 'rank' | 'full_name' | 'platoon'>
 type RailTrainOption = { id: string; from: string; to: string; train_number: string; train_name: string; coach: string; serial: string; journey_date?: string }
-type LeavePeriodDraft = { id: string; leave_type: 'E_L' | 'C_L'; start_date: string; end_date: string }
+type LeavePeriodDraft = { id: string; leave_type: 'E_L' | 'C_L' | 'R_H'; start_date: string; end_date: string }
 const createInitialLeavePeriods = (): LeavePeriodDraft[] => [
   { id: crypto.randomUUID(), leave_type: 'E_L', start_date: '', end_date: '' },
   { id: crypto.randomUUID(), leave_type: 'C_L', start_date: '', end_date: '' },
@@ -77,7 +77,58 @@ const applicationTrainOptions = (item: Leave, direction: 'outbound' | 'return'):
   return []
 }
 const applicationTrainSummary = (item: Leave, direction: 'outbound' | 'return') => applicationTrainOptions(item, direction).map((train, index) => `${index + 1}. ${railTrainSummary(train)}`).join('  |  ')
-const countCalendarDays = (start: string, end: string) => start && end && end >= start ? Math.floor((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1 : 0
+const generalHolidays2027: Record<string, string> = {
+  '2027-01-14': 'Makar Sankranti / Magha Bihu', '2027-01-26': 'Republic Day', '2027-03-10': 'Id-ul-Fitr',
+  '2027-03-23': 'Holi', '2027-03-26': 'Good Friday', '2027-04-19': 'Mahavir Jayanti', '2027-05-17': 'Id-ul-Zuha (Bakrid)',
+  '2027-05-20': 'Buddha Purnima', '2027-06-16': 'Muharram', '2027-08-15': 'Independence Day / Milad-un-Nabi',
+  '2027-10-02': 'Gandhi Jayanti', '2027-10-08': 'Dussehra (Mahanavami)', '2027-10-09': 'Dussehra (Vijaya Dashmi)',
+  '2027-10-29': 'Diwali (Deepavali)', '2027-11-14': "Guru Nanak’s Birthday", '2027-12-25': 'Christmas Day',
+}
+const restrictedHolidays2027: Record<string, string> = {
+  '2027-01-01': "New Year’s Day", '2027-01-15': "Pongal / Guru Gobind Singh’s Birthday", '2027-02-11': 'Sri Panchami / Basant Panchami',
+  '2027-02-19': 'Shivaji Jayanti', '2027-02-20': "Guru Rava Das’ Birthday", '2027-03-02': "Swami Dayananda Saraswati’s Birthday",
+  '2027-03-05': 'Jamat-ul-Vida', '2027-03-06': 'Maha Shivratri', '2027-03-22': 'Holika Dahan / Dolyatra',
+  '2027-03-28': 'Easter Sunday', '2027-04-07': 'Chaitra Sukladi / Gudi Padava', '2027-04-14': 'Vaisakhi / Vishu / Meshadi',
+  '2027-04-15': 'Vaisakhadi (Bengal) / Bahag Bihu', '2027-05-09': "Guru Rabindranath Tagore’s Birthday", '2027-07-05': 'Rath Yatra',
+  '2027-08-15': 'Parsi New Year / Navroz', '2027-08-17': 'Raksha Bandhan', '2027-09-04': 'Ganesh Chaturthi / Vinayak Chaturthi',
+  '2027-09-12': 'Onam / Thiru Onam Day', '2027-10-06': 'Dussehra (Saptami)', '2027-10-07': 'Dussehra (Mahashtami)',
+  '2027-10-15': "Maharishi Valmiki’s Birthday", '2027-10-18': 'Karaka Chaturthi (Karwa Chauth)', '2027-10-28': 'Naraka Chaturdasi',
+  '2027-10-30': 'Govardhan Puja', '2027-10-31': 'Bhai Duj', '2027-11-04': 'Pratihar Shashthi / Chhath Puja',
+  '2027-11-24': "Guru Teg Bahadur’s Martyrdom Day", '2027-12-12': "Hazarat Ali’s Birthday", '2027-12-24': 'Christmas Eve',
+}
+const isHolidaySunday = (date: string) => {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
+  return weekday === 0 || Boolean(generalHolidays2027[date])
+}
+const countCalendarDays = (start: string, end: string) => {
+  if (!start || !end || end < start) return 0
+  const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
+  if (!Number.isFinite(first) || !Number.isFinite(last)) return 0
+  let total = 0
+  for (let stamp = first; stamp <= last; stamp += 86_400_000) {
+    const date = new Date(stamp).toISOString().slice(0, 10)
+    if (!isHolidaySunday(date)) total += 1
+  }
+  return total
+}
+function PublicHolidayCalendar({ year }: { year: number }) {
+  if (year !== 2027) return <p className="holiday-calendar-note">Sunday is excluded from leave days. The supplied GH and RH schedule is for 2027.</p>
+  return <section className="public-holiday-calendar" aria-label={`${year} general and restricted holiday calendar`}>
+    <div className="public-holiday-calendar-heading"><div><h3>{year} holidays and Sundays</h3><p>General holidays and Sundays are excluded from E/L and C/L day totals. Up to two listed R/H dates may be selected per person.</p></div><div className="holiday-legend"><span className="legend-gh">GH</span><span className="legend-rh">RH</span><span className="legend-sunday">Sun</span></div></div>
+    <div className="holiday-month-grid">{Array.from({ length: 12 }, (_, month) => {
+      const firstWeekday = new Date(Date.UTC(year, month, 1)).getUTCDay()
+      const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+      return <section className="holiday-month" key={month} aria-label={new Date(Date.UTC(year, month, 1)).toLocaleString('en', { month: 'long', timeZone: 'UTC' })}>
+        <h4>{new Date(Date.UTC(year, month, 1)).toLocaleString('en', { month: 'short', timeZone: 'UTC' })}</h4><div className="holiday-month-days">{['S','M','T','W','T','F','S'].map((day, i) => <span className="holiday-weekday" key={`${day}${i}`}>{day}</span>)}{Array.from({ length: firstWeekday }, (_, i) => <span className="holiday-empty" key={`e${i}`} />)}{Array.from({ length: daysInMonth }, (_, i) => {
+          const date = `${year}-${String(month + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}`
+          const general = generalHolidays2027[date]; const restricted = restrictedHolidays2027[date]; const sunday = new Date(`${date}T00:00:00Z`).getUTCDay() === 0
+          const title = [general && `GH: ${general}`, restricted && `RH: ${restricted}`, sunday && 'Sunday'].filter(Boolean).join(' · ')
+          return <span key={date} className={`holiday-day${general ? ' is-gh' : ''}${restricted ? ' is-rh' : ''}${sunday ? ' is-sunday' : ''}`} title={title || undefined} aria-label={`${i + 1}${title ? `, ${title}` : ''}`}><b>{i + 1}</b>{title && <small>{general && restricted ? 'G/R' : general ? 'GH' : restricted ? 'RH' : 'Sun'}</small>}</span>
+        })}</div>
+      </section>
+    })}</div>
+  </section>
+}
 function RailTrainOptions({ title, options, onChange, minDate = dateInputValue(new Date()) }: { title: string; options: RailTrainOption[]; onChange: (options: RailTrainOption[]) => void; minDate?: string }) {
   const edit = (id: string, key: keyof Omit<RailTrainOption, 'id'>, value: string) => onChange(options.map((option) => option.id === id ? { ...option, [key]: value } : option))
   return <section className="rail-options-section" aria-label={title}>
@@ -101,10 +152,19 @@ function PublicLeaveCalendarSection({ type, periods, quota, year, onAdd, onUpdat
   const label = casual ? 'Casual Leave' : 'Earned Leave'
   return <fieldset className={`public-leave-calendar ${casual ? 'casual' : 'earned'}`}>
     <legend>{label} calendar ({casual ? 'C/L' : 'E/L'})</legend>
-    <div className="leave-calendar-summary"><p>Choose separate date ranges across the year ({year}).</p><b>{total} / {quota} days selected</b></div>
+    <div className="leave-calendar-summary"><p>Sundays and GH dates are shown above and excluded from this total.</p><b>{total} / {quota} days selected</b></div>
     <div className="leave-period-list">{periods.map((period, index) => <div className="leave-period-card" key={period.id}><div className="leave-period-heading"><b>{label} period {index + 1}</b><span>{countCalendarDays(period.start_date, period.end_date)} days</span>{periods.length > 1 && <button type="button" className="rail-remove-option" onClick={() => onRemove(period.id)}>Remove</button>}</div><div className="public-field-grid"><label>From date<input required={Boolean(period.start_date || period.end_date)} type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={period.start_date} onChange={(event) => onUpdate(period.id, 'start_date', event.target.value)} /></label><label>To date<input required={Boolean(period.start_date || period.end_date)} type="date" min={period.start_date || `${year}-01-01`} max={`${year}-12-31`} value={period.end_date} onChange={(event) => onUpdate(period.id, 'end_date', event.target.value)} /></label></div></div>)}</div>
     <button type="button" className="button secondary add-leave-period" disabled={total >= quota} onClick={onAdd}><span aria-hidden="true">+</span> Add {casual ? 'C/L' : 'E/L'} dates</button>
     {total > quota && <p className="leave-quota-error">The selected periods exceed the {quota}-day annual {casual ? 'C/L' : 'E/L'} quota.</p>}
+  </fieldset>
+}
+function PublicRestrictedHolidaySection({ periods, onAdd, onUpdate, onRemove }: { periods: LeavePeriodDraft[]; onAdd: () => void; onUpdate: (id: string, field: 'start_date' | 'end_date', value: string) => void; onRemove: (id: string) => void }) {
+  const used = new Set(periods.map((period) => period.start_date).filter(Boolean))
+  return <fieldset className="public-leave-calendar restricted">
+    <legend>Restricted Holidays (R/H)</legend>
+    <div className="leave-calendar-summary"><p>Choose from the supplied 2027 R/H list. Each person may select up to two dates.</p><b>{periods.length} / 2 days selected</b></div>
+    {periods.map((period, index) => <div className="rh-select-row" key={period.id}><label>R/H date {index + 1}<select required value={period.start_date} onChange={(event) => { onUpdate(period.id, 'start_date', event.target.value); onUpdate(period.id, 'end_date', event.target.value) }}><option value="">Choose a listed R/H date</option>{Object.entries(restrictedHolidays2027).map(([date, name]) => <option key={date} value={date} disabled={used.has(date) && date !== period.start_date}>{niceDate(date)} · {name}</option>)}</select></label><button type="button" className="rail-remove-option" aria-label={`Remove R/H date ${index + 1}`} onClick={() => onRemove(period.id)}>Remove</button></div>)}
+    <button type="button" className="button secondary add-leave-period" disabled={periods.length >= 2} onClick={onAdd}><span aria-hidden="true">+</span> Add R/H date</button>
   </fieldset>
 }
 const leaveLabel = (value: string) => leaveTypes[value] ?? value.replaceAll('_', ' ')
@@ -404,10 +464,14 @@ function PublicLeavePortal() {
     event.preventDefault(); setError(''); setBusy(true)
     if (periods.some((period) => Boolean(period.start_date) !== Boolean(period.end_date))) { setError('Complete both dates or remove the unfinished leave period.'); setBusy(false); return }
     const requested = periods.filter((period) => period.start_date && period.end_date).map(({ leave_type, start_date, end_date }) => ({ leave_type, start_date, end_date }))
-    if (!requested.length) { setError('Add at least one EL or CL date period.'); setBusy(false); return }
+    if (!requested.length) { setError('Add at least one leave period.'); setBusy(false); return }
+    if (requested.some((period) => period.leave_type !== 'R_H' && countCalendarDays(period.start_date, period.end_date) < 1)) { setError('Choose at least one E/L or C/L workday. Sundays and GH dates do not count as leave days.'); setBusy(false); return }
+    if (requested.filter((period) => period.leave_type === 'R_H').length > 2) { setError('Each person may select up to two R/H dates per year.'); setBusy(false); return }
+    const rhDates = requested.filter((period) => period.leave_type === 'R_H').map((period) => period.start_date)
+    if (requested.some((period) => period.leave_type !== 'R_H' && rhDates.some((date) => date >= period.start_date && date <= period.end_date))) { setError('An R/H date cannot overlap an E/L or C/L period.'); setBusy(false); return }
     const selected = { E_L: requested.filter((period) => period.leave_type === 'E_L').reduce((sum, period) => sum + countCalendarDays(period.start_date, period.end_date), 0), C_L: requested.filter((period) => period.leave_type === 'C_L').reduce((sum, period) => sum + countCalendarDays(period.start_date, period.end_date), 0) }
     if (!policy || selected.E_L > policy.el_quota || selected.C_L > policy.cl_quota) { setError('The selected dates exceed the annual EL or CL quota.'); setBusy(false); return }
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, onward_ticket_date: form.ticket_trains[0]?.journey_date ?? '', return_ticket_date: form.return_trains[0]?.journey_date ?? '', periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
+    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, onward_ticket_date: form.govt_ticket ? form.ticket_trains[0]?.journey_date || null : null, return_ticket_date: form.return_ticket ? form.return_trains[0]?.journey_date || null : null, periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
     if (invokeError || data?.error || !Array.isArray(data?.application_ids) || !data.application_ids.length) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your applications. Check the details and try again.'))
     else {
       const ids = data.application_ids.map(String)
@@ -435,9 +499,11 @@ function PublicLeavePortal() {
       </div>}
       <form className="public-form" onSubmit={(event) => void submit(event)}>
         <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label></div>
+        <PublicHolidayCalendar year={policy?.leave_year ?? 2027} />
         <div className="public-calendar-sections">
           <PublicLeaveCalendarSection type="E_L" periods={periods.filter((period) => period.leave_type === 'E_L')} quota={policy?.el_quota ?? 60} year={policy?.leave_year ?? new Date().getFullYear()} onAdd={() => addPeriod('E_L')} onUpdate={updatePeriod} onRemove={(id) => setPeriods((current) => current.filter((period) => period.id !== id))} />
           <PublicLeaveCalendarSection type="C_L" periods={periods.filter((period) => period.leave_type === 'C_L')} quota={policy?.cl_quota ?? 15} year={policy?.leave_year ?? new Date().getFullYear()} onAdd={() => addPeriod('C_L')} onUpdate={updatePeriod} onRemove={(id) => setPeriods((current) => current.filter((period) => period.id !== id))} />
+          <PublicRestrictedHolidaySection periods={periods.filter((period) => period.leave_type === 'R_H')} onAdd={() => addPeriod('R_H')} onUpdate={updatePeriod} onRemove={(id) => setPeriods((current) => current.filter((period) => period.id !== id))} />
         </div>
         <p className="public-period-help">Each date range is sent as its own application for separate command review. You can select periods across different months.</p>
         <label>Reason (optional)<textarea rows={3} maxLength={1000} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
