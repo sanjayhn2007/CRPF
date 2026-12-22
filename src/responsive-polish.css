@@ -689,6 +689,13 @@ textarea {
 .rh-select-row { display: flex; align-items: flex-end; gap: 12px; margin: 10px 0; }
 .rh-select-row label { flex: 1; }
 .holiday-calendar-note { color: #68776f; }
+.leave-summary { margin: 18px 0; padding: 18px; border: 1px solid var(--line, #dfe7df); border-radius: 18px; background: #fff; }
+.leave-summary h3 { margin: 0 0 12px; color: #294236; font-size: 1rem; }
+.leave-summary-table-wrap { overflow-x: auto; }
+.leave-summary-table { width: 100%; min-width: 720px; border-collapse: collapse; }
+.leave-summary-table th, .leave-summary-table td { padding: 9px 10px; border-bottom: 1px solid #e8ede8; text-align: left; white-space: nowrap; font-size: 12px; }
+.leave-summary-table th { color: #66756d; background: #f7faf7; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
+.ticket-direction-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
 @media (max-width: 760px) {
   .holiday-month-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .holiday-month { padding: 7px; }
@@ -698,4 +705,5 @@ textarea {
   .public-holiday-calendar-heading { flex-direction: column; }
   .holiday-month-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rh-select-row { align-items: stretch; flex-direction: column; }
+  .ticket-direction-grid { grid-template-columns: 1fr; }
 }
