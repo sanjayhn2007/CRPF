@@ -13,9 +13,25 @@ const secretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'
 const admin = createClient(projectUrl, secretKey, { auth: { autoRefreshToken: false, persistSession: false } })
 const publicClient = createClient(projectUrl, publicKey, { auth: { autoRefreshToken: false, persistSession: false } })
 const ranks = new Set(['INSP', 'SI', 'ASI', 'HC', 'CT'])
+const generalHolidayDates2027 = new Set([
+  '2027-01-14', '2027-01-26', '2027-03-10', '2027-03-23', '2027-03-26', '2027-04-19', '2027-05-17', '2027-05-20',
+  '2027-06-16', '2027-08-15', '2027-10-02', '2027-10-08', '2027-10-09', '2027-10-29', '2027-11-14', '2027-12-25',
+])
+const restrictedHolidayDates2027 = new Set([
+  '2027-01-01', '2027-01-15', '2027-02-11', '2027-02-19', '2027-02-20', '2027-03-02', '2027-03-05', '2027-03-06',
+  '2027-03-22', '2027-03-28', '2027-04-07', '2027-04-14', '2027-04-15', '2027-05-09', '2027-07-05', '2027-08-15',
+  '2027-08-17', '2027-09-04', '2027-09-12', '2027-10-06', '2027-10-07', '2027-10-15', '2027-10-18', '2027-10-28',
+  '2027-10-30', '2027-10-31', '2027-11-04', '2027-11-24', '2027-12-12', '2027-12-24',
+])
 const daysFor = (start: string, end: string) => {
   const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
-  return Number.isFinite(first) && Number.isFinite(last) && last >= first ? Math.floor((last - first) / 86_400_000) + 1 : 0
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return 0
+  let count = 0
+  for (let stamp = first; stamp <= last; stamp += 86_400_000) {
+    const date = new Date(stamp).toISOString().slice(0, 10)
+    if (new Date(stamp).getUTCDay() !== 0 && !generalHolidayDates2027.has(date)) count += 1
+  }
+  return count
 }
 
 type UserInput = { fno: string; rank: string; full_name: string; platoon?: string }
@@ -149,9 +165,13 @@ Deno.serve(async (req: Request) => {
       const validPeriods = periods.map((period: Record<string, unknown>) => ({
         leave_type: String(period?.leave_type ?? ''), start_date: String(period?.start_date ?? ''), end_date: String(period?.end_date ?? ''),
       }))
-      if (validPeriods.some((period) => !['E_L', 'C_L'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date))) {
-        return response({ error: 'Choose valid Earned Leave or Casual Leave dates.' }, 400)
+      if (validPeriods.some((period) => !['E_L', 'C_L', 'R_H'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date) && period.leave_type !== 'R_H')) {
+        return response({ error: 'Choose valid E/L, C/L or R/H dates.' }, 400)
       }
+      if (validPeriods.some((period) => period.leave_type === 'R_H' && (period.start_date !== period.end_date || !restrictedHolidayDates2027.has(period.start_date)))) return response({ error: 'Choose dates from the 2027 R/H list.' }, 400)
+      if (validPeriods.filter((period) => period.leave_type === 'R_H').length > 2) return response({ error: 'Each person may select up to two R/H dates per year.' }, 400)
+      const rhDates = validPeriods.filter((period) => period.leave_type === 'R_H').map((period) => period.start_date)
+      if (validPeriods.some((period) => period.leave_type !== 'R_H' && rhDates.some((date) => date >= period.start_date && date <= period.end_date))) return response({ error: 'An R/H date cannot overlap an E/L or C/L period.' }, 400)
       const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && (!outboundTrains || input.ticket_mode !== 'RAIL')) return response({ error: 'Add complete rail train options.' }, 400)
       const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
@@ -160,7 +180,7 @@ Deno.serve(async (req: Request) => {
       const totals = validPeriods.reduce((sum, period) => {
         const days = daysFor(period.start_date, period.end_date)
         if (period.leave_type === 'E_L') sum.el += days
-        else sum.cl += days
+        else if (period.leave_type === 'C_L') sum.cl += days
         return sum
       }, { el: 0, cl: 0 })
       const { data: policy, error: policyError } = await admin.from('leave_policy').select('leave_year,el_quota,cl_quota').eq('id', true).single()
