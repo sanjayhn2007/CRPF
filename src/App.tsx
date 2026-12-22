@@ -26,6 +26,7 @@ type Leave = {
   ticket_mode?: string | null; ticket_from?: string | null; ticket_to?: string | null; ticket_serial?: string | null
   ticket_train_number?: string | null; ticket_train_name?: string | null; ticket_coach?: string | null; return_ticket?: boolean
   ticket_trains?: RailTrainOption[] | null; return_trains?: RailTrainOption[] | null
+  flp_direction?: string | null; adflp_direction?: string | null
   onward_ticket_date?: string | null; return_ticket_date?: string | null; return_ticket_from?: string | null; return_ticket_to?: string | null; return_ticket_serial?: string | null
   return_train_number?: string | null; return_train_name?: string | null; return_ticket_coach?: string | null; contact: string; reason: string
   status: string; remarks: string; created_at: string
@@ -124,6 +125,27 @@ const endDateForLeaveDays = (start: string, requestedDays: number) => {
   const end = new Date(stamp).toISOString().slice(0, 10)
   return end.slice(0, 4) === start.slice(0, 4) ? end : ''
 }
+const leaveHolidayCounts = (start: string, end: string) => {
+  const counts = { sunday: 0, gh: 0, rh: 0 }
+  if (!start || !end || end < start) return counts
+  for (let stamp = Date.parse(`${start}T00:00:00Z`); stamp <= Date.parse(`${end}T00:00:00Z`); stamp += 86_400_000) {
+    const date = new Date(stamp).toISOString().slice(0, 10)
+    if (new Date(stamp).getUTCDay() === 0) counts.sunday += 1
+    if (generalHolidays2027[date]) counts.gh += 1
+    if (restrictedHolidays2027[date]) counts.rh += 1
+  }
+  return counts
+}
+const reportingDateFor = (end: string) => {
+  if (!end) return ''
+  let stamp = Date.parse(`${end}T00:00:00Z`) + 86_400_000
+  while (Number.isFinite(stamp)) {
+    const date = new Date(stamp).toISOString().slice(0, 10)
+    if (new Date(stamp).getUTCDay() !== 0 && !generalHolidays2027[date] && !restrictedHolidays2027[date]) return date
+    stamp += 86_400_000
+  }
+  return ''
+}
 function PublicHolidayCalendar({ year }: { year: number }) {
   if (year !== 2027) return <p className="holiday-calendar-note">Sunday is excluded from leave days. The supplied GH and RH schedule is for 2027.</p>
   return <section className="public-holiday-calendar" aria-label={`${year} general and restricted holiday calendar`}>
@@ -142,7 +164,7 @@ function PublicHolidayCalendar({ year }: { year: number }) {
     })}</div>
   </section>
 }
-function RailTrainOptions({ title, options, onChange, minDate = dateInputValue(new Date()) }: { title: string; options: RailTrainOption[]; onChange: (options: RailTrainOption[]) => void; minDate?: string }) {
+function RailTrainOptions({ title, options, onChange }: { title: string; options: RailTrainOption[]; onChange: (options: RailTrainOption[]) => void }) {
   const edit = (id: string, key: keyof Omit<RailTrainOption, 'id'>, value: string) => onChange(options.map((option) => option.id === id ? { ...option, [key]: value } : option))
   return <section className="rail-options-section" aria-label={title}>
     <div className="rail-options-heading"><h3>{title}</h3><span>Add each train and route that could work.</span></div>
@@ -152,7 +174,6 @@ function RailTrainOptions({ title, options, onChange, minDate = dateInputValue(n
       <label>Train number<input required maxLength={20} inputMode="numeric" value={option.train_number} onChange={(event) => edit(option.id, 'train_number', event.target.value)} /></label>
       <label>Train name<input required maxLength={100} value={option.train_name} onChange={(event) => edit(option.id, 'train_name', event.target.value)} /></label>
       <label>Coach class<select required value={option.coach} onChange={(event) => edit(option.id, 'coach', event.target.value)}><option value="">Choose coach</option><option value="1AC">1AC · First AC</option><option value="2AC">2AC · Second AC</option><option value="3AC">3AC · Third AC</option></select></label>
-      <label>Journey date<input required type="date" min={minDate} value={option.journey_date ?? ''} onChange={(event) => edit(option.id, 'journey_date', event.target.value)} /></label>
       <label>Ticket serial / PNR (if issued)<input maxLength={50} value={option.serial} onChange={(event) => edit(option.id, 'serial', event.target.value)} /></label>
     </div></fieldset>)}</div>
     <button type="button" className="button secondary rail-add-train" disabled={options.length >= 8} onClick={() => onChange([...options, createRailTrain()])}><span aria-hidden="true">+</span> Add train option</button>
@@ -181,6 +202,7 @@ function PublicRestrictedHolidaySection({ periods, onAdd, onUpdate, onRemove }: 
   </fieldset>
 }
 const leaveLabel = (value: string) => leaveTypes[value] ?? value.replaceAll('_', ' ')
+const ticketDirectionLabel = (value?: string | null) => value === 'DUTY_TO_HOME' ? 'Duty place to home town' : value === 'HOME_TO_DUTY' ? 'Home town to duty place' : value === 'BOTH' ? 'Both sides required' : '—'
 const requestLabel = (value: string) => requestTypes[value] ?? value.replaceAll('_', ' ')
 const daysThrough = (start: string, end: string, cutoff: string, year: number) => {
   const first = Math.max(new Date(`${start}T00:00:00Z`).getTime(), Date.parse(`${year}-01-01T00:00:00Z`))
@@ -412,7 +434,7 @@ function App() {
         </header>
         {loadError && isAdmin && <div className="page-pad portal-alert-wrap"><div className="portal-load-alert" role="alert"><span className="portal-load-alert-icon"><Icon name="file" /></span><div className="portal-load-alert-copy"><strong>Couldn’t load administrator data</strong><span>{loadError}</span></div><button className="button secondary compact-button" onClick={() => void refreshData()} disabled={loading}>{loading ? 'Retrying…' : 'Refresh'}</button></div></div>}
         <div className="page-pad">
-          {tab === 'overview' && isAdmin && <Overview profile={profile} profiles={profiles} leaves={leaves} onReview={() => setTab('sanction')} onExport={() => exportCsv(leaves, 'crpf-applications.csv')} />}
+          {tab === 'overview' && isAdmin && <Overview profile={profile} profiles={profiles} leaves={leaves} onReview={() => setTab('sanction')} onExport={() => exportExcel(leaves)} />}
           {tab === 'apply' && !isAdmin && <ApplyLeave profile={profile} leaves={leaves} policy={policy} notify={announce} onSubmitted={refreshData} />}
           {tab === 'status' && !isAdmin && <MyStatus profile={profile} leaves={leaves} policy={policy} onChanged={refreshData} />}
           {tab === 'personnel' && !isAdmin && <PersonnelDirectory rows={personnel} loading={personnelLoading} error={personnelError} onRetry={() => void loadPersonnel()} />}
@@ -440,7 +462,7 @@ function SetupScreen() {
 
 function PublicLeavePortal() {
   const [policy, setPolicy] = useState<{ leave_year: number; el_quota: number; cl_quota: number } | null>(null)
-  const initialForm = () => ({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', ticket_trains: [createRailTrain()], return_ticket: false, return_trains: [createRailTrain()] })
+  const initialForm = () => ({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', reason: '', govt_ticket: false, ticket_mode: 'RAIL', flp_direction: '', adflp_direction: '', ticket_trains: [createRailTrain()], return_ticket: false, return_trains: [createRailTrain()] })
   const [form, setForm] = useState(initialForm)
   const [periods, setPeriods] = useState<LeavePeriodDraft[]>(createInitialLeavePeriods)
   const [busy, setBusy] = useState(false)
@@ -525,15 +547,17 @@ function PublicLeavePortal() {
           <PublicLeaveCalendarSection type="C_L" periods={periods.filter((period) => period.leave_type === 'C_L')} quota={policy?.cl_quota ?? 15} year={policy?.leave_year ?? new Date().getFullYear()} onAdd={() => addPeriod('C_L')} onUpdate={updatePeriod} onRemove={(id) => setPeriods((current) => current.filter((period) => period.id !== id))} />
           <PublicRestrictedHolidaySection periods={periods.filter((period) => period.leave_type === 'R_H')} onAdd={() => addPeriod('R_H')} onUpdate={updatePeriod} onRemove={(id) => setPeriods((current) => current.filter((period) => period.id !== id))} />
         </div>
+        {periods.some((period) => period.start_date && period.end_date) && <section className="leave-summary" aria-label="Leave plan summary"><h3>Leave plan summary</h3><div className="leave-summary-table-wrap"><table className="leave-summary-table"><thead><tr><th>Plan</th><th>Leave type</th><th>Start date</th><th>End date</th><th>Days requested</th><th>Sundays</th><th>GH</th><th>RH</th><th>Reporting date</th></tr></thead><tbody>{periods.filter((period) => period.start_date && period.end_date).map((period, index) => { const counts = leaveHolidayCounts(period.start_date, period.end_date); return <tr key={period.id}><td>{String(index + 1).padStart(2, '0')}</td><td>{leaveLabel(period.leave_type)}</td><td>{niceDate(period.start_date)}</td><td>{niceDate(period.end_date)}</td><td>{period.leave_type === 'R_H' ? 1 : countCalendarDays(period.start_date, period.end_date)}</td><td>{counts.sunday}</td><td>{counts.gh}</td><td>{counts.rh}</td><td>{niceDate(reportingDateFor(period.end_date))}</td></tr> })}</tbody></table></div></section>}
         <p className="public-period-help">Each date range is sent as its own application for separate command review. You can select periods across different months.</p>
         <label>Reason (optional)<textarea rows={3} maxLength={1000} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></label>
         <label className="public-checkbox"><input type="checkbox" checked={form.govt_ticket} onChange={(e) => setForm({ ...form, govt_ticket: e.target.checked })} /> Government ticket required</label>
         {form.govt_ticket && <div className="rail-ticket-details">
           <div className="rail-ticket-heading"><b>Rail ticket details</b><span>Add one or more train and route options for your journey.</span></div>
           <div className="public-field-grid"><label>Mode of transport<select value="RAIL" disabled><option value="RAIL">Rail</option></select></label></div>
+          <div className="ticket-direction-grid">{(['FLP', 'ADFLP'] as const).map((heading) => { const key = heading === 'FLP' ? 'flp_direction' : 'adflp_direction'; return <label key={heading}>{heading}<select required value={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.value })}><option value="">Choose journey direction</option><option value="DUTY_TO_HOME">1 · Duty place to home town</option><option value="HOME_TO_DUTY">2 · Home town to duty place</option><option value="BOTH">3 · Both sides required</option></select></label> })}</div>
           <RailTrainOptions title="Outbound train options" options={form.ticket_trains} onChange={(ticket_trains) => setForm({ ...form, ticket_trains })} />
           <label className="public-checkbox return-ticket-toggle"><input type="checkbox" checked={form.return_ticket} onChange={(e) => setForm({ ...form, return_ticket: e.target.checked })} /><span>Return ticket required</span></label>
-          {form.return_ticket && <div className="return-ticket-details"><h3>Return journey</h3><RailTrainOptions title="Return train options" options={form.return_trains} minDate={periods.reduce((latest, period) => period.end_date > latest ? period.end_date : latest, dateInputValue(new Date()))} onChange={(return_trains) => setForm({ ...form, return_trains })} /></div>}
+          {form.return_ticket && <div className="return-ticket-details"><h3>Return journey</h3><RailTrainOptions title="Return train options" options={form.return_trains} onChange={(return_trains) => setForm({ ...form, return_trains })} /></div>}
         </div>}
         <ErrorText>{error}</ErrorText><button className="button primary public-submit" disabled={busy || !policy}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrow" /></button><p className="public-privacy"><Icon name="shield" /> Your details are shared with authorized command staff to process this leave application.</p>
       </form>
@@ -762,6 +786,7 @@ function SanctionDesk({ leaves, statusFilter, setStatusFilter, notify, onChanged
     <ErrorText>{error}</ErrorText><div className="sanction-list">{filtered.length ? filtered.map((item) => <article className="panel sanction-card" key={item.id}><div className="sanction-card-top"><div className="applicant"><div className="avatar pale">{item.full_name.slice(0, 1)}</div><div><b>{item.full_name}</b><span>{item.rank} · F/No {item.fno} · {item.platoon || 'Platoon not set'}</span></div></div><span className={`status-pill ${item.status.toLowerCase()}`}>{item.status}</span></div>
       <div className="sanction-summary"><div><span>LEAVE TYPE</span><b>{leaveLabel(item.leave_type)}</b></div><div><span>PERIOD</span><b>{niceDate(item.start_date)} – {niceDate(item.end_date)}</b></div><div><span>DURATION</span><b>{item.days} days</b></div></div>
       <div className="application-meta-grid"><div><span>CONTACT NUMBER</span><b>{item.contact || 'Not provided'}</b></div><div><span>SUBMITTED</span><b>{new Date(item.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b></div><div><span>GOVERNMENT TICKET</span><b>{item.govt_ticket ? `Rail · ${item.ticket_from} → ${item.ticket_to}` : 'Not requested'}</b></div></div>
+      {item.govt_ticket && <div className="application-meta-grid"><div><span>FLP</span><b>{ticketDirectionLabel(item.flp_direction)}</b></div><div><span>ADFLP</span><b>{ticketDirectionLabel(item.adflp_direction)}</b></div></div>}
       {item.govt_ticket && <div className="rail-review-details"><div><span>OUTBOUND JOURNEY · {item.onward_ticket_date ? niceDate(item.onward_ticket_date) : ''}</span><b>{applicationTrainSummary(item, 'outbound')}</b></div>{item.return_ticket && <div><span>RETURN JOURNEY · {item.return_ticket_date ? niceDate(item.return_ticket_date) : ''}</span><b>{applicationTrainSummary(item, 'return')}</b></div>}</div>}
       {item.reason && <p className="reason-box"><b>Reason:</b> {item.reason}</p>}{item.remarks && <div className="admin-note"><b>Command message:</b> {item.remarks}</div>}
       {item.status === 'PENDING' && <><label className="remarks-label">OC remarks (optional)<textarea rows={2} maxLength={1000} value={remarks[item.id] ?? ''} onChange={(e) => setRemarks({ ...remarks, [item.id]: e.target.value })} placeholder="Add remarks for the personnel record" /></label><div className="sanction-actions"><button className="button danger-light" disabled={working === item.id} onClick={() => void decide(item, 'REJECTED')}>Reject</button><button className="button primary" disabled={working === item.id} onClick={() => void decide(item, 'SANCTIONED')}>{working === item.id ? 'Processing…' : 'Approve leave'}<Icon name="arrow" /></button></div></>}</article>) : <div className="empty-state"><div className="empty-icon"><Icon name="inbox" /></div><h3>No applications in this view</h3><p>Choose a different status filter.</p></div>}</div>
@@ -922,10 +947,17 @@ function exportUsers(rows: Profile[]) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = 'crpf-user-directory.csv'; link.click(); URL.revokeObjectURL(url)
 }
 
-function exportCsv(rows: Leave[], fileName: string) {
-  const headers = ['F/No', 'Rank', 'Name', 'Platoon', 'Leave Type', 'From', 'To', 'Days', 'Status', 'Ticket', 'Outbound train options', 'Return ticket', 'Return date', 'Return train options', 'Reason', 'Remarks']
-  const content = [headers.join(','), ...rows.map((item) => [item.fno, item.rank, item.full_name, item.platoon, leaveLabel(item.leave_type), item.start_date, item.end_date, item.days, item.status, item.govt_ticket ? `${item.ticket_mode}:${item.ticket_from}-${item.ticket_to}` : '', applicationTrainSummary(item, 'outbound'), item.return_ticket ? 'Yes' : 'No', item.return_ticket_date, applicationTrainSummary(item, 'return'), item.reason, item.remarks].map((cell) => `"${String(cell ?? '').replaceAll('"', '""')}"`).join(','))].join('\r\n')
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = fileName; link.click(); URL.revokeObjectURL(url)
+function exportExcel(rows: Leave[]) {
+  const headers = ['SL', 'Force No.', 'Rank', 'Name', 'Leave plan', 'Days', 'From date', 'To date', 'Reporting date', 'Sundays in plan', 'GH in plan', 'RH in plan', 'FLP', 'ADFLP', 'FLP train options', 'ADFLP train options', 'Status', 'Reason', 'Remarks']
+  const ordered = [...rows].sort((a, b) => a.fno.localeCompare(b.fno) || a.start_date.localeCompare(b.start_date) || a.created_at.localeCompare(b.created_at))
+  const dataRows = ordered.map((item, index) => {
+    const counts = leaveHolidayCounts(item.start_date, item.end_date)
+    const values = [String(index + 1).padStart(2, '0'), item.fno, item.rank, item.full_name, leaveLabel(item.leave_type), item.days, item.start_date, item.end_date, reportingDateFor(item.end_date), counts.sunday, counts.gh, counts.rh, ticketDirectionLabel(item.flp_direction), ticketDirectionLabel(item.adflp_direction), applicationTrainSummary(item, 'outbound'), applicationTrainSummary(item, 'return'), item.status, item.reason, item.remarks]
+    return values
+  })
+  const xmlCell = (value: unknown, header = false) => `<Cell${header ? ' ss:StyleID="Header"' : ''}><Data ss:Type="String">${String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;')}</Data></Cell>`
+  const content = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#E7F1E8" ss:Pattern="Solid"/></Style></Styles><Worksheet ss:Name="Leave Summary"><Table><Row>${headers.map((value) => xmlCell(value, true)).join('')}</Row>${dataRows.map((values) => `<Row>${values.map((value) => xmlCell(value)).join('')}</Row>`).join('')}</Table></Worksheet></Workbook>`
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/vnd.ms-excel;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = 'crpf-leave-summary.xls'; link.click(); URL.revokeObjectURL(url)
 }
 
 export default App
