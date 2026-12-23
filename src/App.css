@@ -207,6 +207,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .add-leave-period > span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #e8f3e9; color: #176341; font-size: 18px; line-height: 1; }
 .leave-quota-error { margin: 2px 0 0; color: #a33c32; font-size: 12px; line-height: 1.5; }
 .public-calendar-sections { display: grid; gap: 14px; }
+.public-month-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.public-month-choice { display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 8px 10px; border: 1px solid #dfe7dc; border-radius: 8px; background: #fff; color: #354b39; font-size: 12px; font-weight: 700; cursor: pointer; }
+.public-month-choice.selected { border-color: #2a8058; background: #edf7ef; color: #176246; }
+.public-month-choice input { width: 17px; height: 17px; flex: 0 0 auto; margin: 0; accent-color: #176246; }
 .public-period-help { margin: -2px 0 2px; color: #718075; font-size: 12px; line-height: 1.55; }
 .public-batch-status { display: grid; justify-items: center; gap: 10px; }
 .public-batch-status-list { display: grid; gap: 8px; width: min(100%, 620px); margin: 8px auto 10px; text-align: left; }

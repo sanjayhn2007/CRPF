@@ -24,19 +24,6 @@ const normalizeGuestLeaveType = (value: unknown) => {
   if (['R_H', 'RH', 'R/H', 'RESTRICTED HOLIDAY'].includes(type)) return 'R_H'
   return type
 }
-const guestGovernmentHolidays = new Set(['2027-01-14', '2027-03-10', '2027-03-23', '2027-03-26', '2027-05-17', '2027-05-20', '2027-06-16', '2027-10-02', '2027-10-08', '2027-10-09', '2027-11-14', '2027-12-25'])
-const guestRestrictedHolidays = new Set(['2027-01-01', '2027-03-02', '2027-03-05', '2027-03-06', '2027-03-11', '2027-03-19', '2027-03-20', '2027-03-22', '2027-03-28', '2027-04-07', '2027-04-14', '2027-04-15', '2027-08-05', '2027-08-17', '2027-09-04', '2027-09-12', '2027-10-06', '2027-10-07', '2027-10-15', '2027-10-18', '2027-10-28', '2027-10-30', '2027-10-31', '2027-11-04', '2027-11-24', '2027-12-24'])
-const guestLeaveDays = (start: string, end: string) => {
-  const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
-  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return 0
-  let count = 0
-  for (let day = first; day <= last; day += 86_400_000) {
-    const date = new Date(day)
-    const key = date.toISOString().slice(0, 10)
-    if (date.getUTCDay() !== 0 && !guestGovernmentHolidays.has(key)) count += 1
-  }
-  return count
-}
 
 type UserInput = { fno: string; rank: string; full_name: string; platoon?: string }
 type RailTrainInput = { from: string; to: string; train_number: string; train_name: string; coach: string; serial: string; journey_date: string }
@@ -175,11 +162,9 @@ Deno.serve(async (req: Request) => {
       const validPeriods = periods.map((period: Record<string, unknown>) => ({
         leave_type: normalizeGuestLeaveType(period?.leave_type ?? period?.leaveType ?? period?.type), start_date: String(period?.start_date ?? period?.startDate ?? ''), end_date: String(period?.end_date ?? period?.endDate ?? ''),
       }))
-      if (validPeriods.some((period) => !['E_L', 'C_L', 'R_H'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date)
-        || (period.leave_type === 'R_H' && (period.start_date !== period.end_date || !guestRestrictedHolidays.has(period.start_date))))) {
-        return response({ error: 'Choose valid Earned Leave, Casual Leave, or listed Restricted Holiday dates.' }, 400)
+      if (validPeriods.some((period) => !['E_L', 'C_L'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date))) {
+        return response({ error: 'Choose valid E/L or C/L month ranges.' }, 400)
       }
-      if (validPeriods.filter((period) => period.leave_type === 'R_H').length > 2) return response({ error: 'Choose no more than two restricted holidays.' }, 400)
       const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && (!outboundTrains || input.ticket_mode !== 'RAIL')) return response({ error: 'Add complete rail train options.' }, 400)
       const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
