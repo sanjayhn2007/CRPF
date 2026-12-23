@@ -17,6 +17,13 @@ const daysFor = (start: string, end: string) => {
   const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
   return Number.isFinite(first) && Number.isFinite(last) && last >= first ? Math.floor((last - first) / 86_400_000) + 1 : 0
 }
+const normalizeGuestLeaveType = (value: unknown) => {
+  const type = String(value ?? '').trim().toUpperCase()
+  if (['E_L', 'EL', 'E/L', 'EARNED LEAVE'].includes(type)) return 'E_L'
+  if (['C_L', 'CL', 'C/L', 'CASUAL LEAVE'].includes(type)) return 'C_L'
+  if (['R_H', 'RH', 'R/H', 'RESTRICTED HOLIDAY'].includes(type)) return 'R_H'
+  return type
+}
 const guestGovernmentHolidays = new Set(['2027-01-14', '2027-03-10', '2027-03-23', '2027-03-26', '2027-05-17', '2027-05-20', '2027-06-16', '2027-10-02', '2027-10-08', '2027-10-09', '2027-11-14', '2027-12-25'])
 const guestRestrictedHolidays = new Set(['2027-01-01', '2027-03-02', '2027-03-05', '2027-03-06', '2027-03-11', '2027-03-19', '2027-03-20', '2027-03-22', '2027-03-28', '2027-04-07', '2027-04-14', '2027-04-15', '2027-08-05', '2027-08-17', '2027-09-04', '2027-09-12', '2027-10-06', '2027-10-07', '2027-10-15', '2027-10-18', '2027-10-28', '2027-10-30', '2027-10-31', '2027-11-04', '2027-11-24', '2027-12-24'])
 const guestLeaveDays = (start: string, end: string) => {
@@ -155,7 +162,7 @@ Deno.serve(async (req: Request) => {
       return response({ applications: data ?? [] })
     }
 
-    if (op === 'submit_guest_leave_batch') {
+    if (op === 'submit_guest_leave_batch' || (op === 'submit_guest_leave' && Array.isArray((body.application ?? {}).periods))) {
       const input = body.application ?? {}
       const validRouteOptions = ['HOME_TOWN_TO_DUTY_PLACE', 'DUTY_PLACE_TO_HOME_TOWN', 'BOTH_SIDE', 'NIL']
       const flpOption = String(input.flp_option ?? 'NIL')
@@ -166,7 +173,7 @@ Deno.serve(async (req: Request) => {
       const periods = input.periods
       if (!Array.isArray(periods) || !periods.length || periods.length > 120) return response({ error: 'Add at least one leave date period.' }, 400)
       const validPeriods = periods.map((period: Record<string, unknown>) => ({
-        leave_type: String(period?.leave_type ?? ''), start_date: String(period?.start_date ?? ''), end_date: String(period?.end_date ?? ''),
+        leave_type: normalizeGuestLeaveType(period?.leave_type ?? period?.leaveType ?? period?.type), start_date: String(period?.start_date ?? period?.startDate ?? ''), end_date: String(period?.end_date ?? period?.endDate ?? ''),
       }))
       if (validPeriods.some((period) => !['E_L', 'C_L', 'R_H'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date)
         || (period.leave_type === 'R_H' && (period.start_date !== period.end_date || !guestRestrictedHolidays.has(period.start_date))))) {
@@ -197,8 +204,9 @@ Deno.serve(async (req: Request) => {
 
     if (op === 'submit_guest_leave') {
       const input = body.application ?? {}
-      if (!['E_L', 'C_L'].includes(String(input.leave_type ?? ''))) {
-        return response({ error: 'Choose Earned Leave (E/L) or Casual Leave (C/L).' }, 400)
+      const leaveType = normalizeGuestLeaveType(input.leave_type ?? input.leaveType ?? input.type)
+      if (!['E_L', 'C_L'].includes(leaveType)) {
+        return response({ error: 'Select an E/L or C/L period before submitting.' }, 400)
       }
       if (Boolean(input.govt_ticket) && input.ticket_mode !== 'RAIL') {
         return response({ error: 'Government ticket transport is limited to Rail.' }, 400)
@@ -214,7 +222,7 @@ Deno.serve(async (req: Request) => {
       if (!requestedDays) return response({ error: 'Choose valid leave dates.' }, 400)
       const { data: applicationId, error } = await admin.rpc('submit_guest_leave_with_trains', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
-        p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,
+        p_leave_type: leaveType, p_start: input.start_date, p_end: input.end_date,
         p_contact: input.contact, p_reason: input.reason ?? '', p_ticket: Boolean(input.govt_ticket),
         p_ticket_trains: outboundTrains, p_onward_ticket_date: outboundTrains?.[0]?.journey_date ?? null, p_return_ticket: Boolean(input.return_ticket),
         p_return_ticket_date: returnTrains?.[0]?.journey_date ?? null, p_return_trains: returnTrains,
