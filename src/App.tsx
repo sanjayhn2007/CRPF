@@ -131,7 +131,7 @@ function PublicMonthlyLeaveSection({ type, leaves, year, onYearChange, onUpdate,
     <div className="leave-calendar-summary"><p>Enter days first, then choose the month.</p><b>{leaves.length} leave {leaves.length === 1 ? 'entry' : 'entries'}</b></div>
     <div className="monthly-leave-list">{leaves.map((leave, index) => <div className="monthly-leave-entry" key={leave.id}>
       <div className="monthly-leave-entry-heading"><b>{label} leave {index + 1}</b>{leaves.length > 1 && <button type="button" className="rail-remove-option" onClick={() => onRemove(leave.id)}>Remove</button>}</div>
-      <div className="monthly-leave-entry-fields"><label>Leave days<input type="number" inputMode="numeric" min="1" max="31" step="1" placeholder="Enter days first" value={leave.days} onChange={(event) => onUpdate(leave.id, 'days', event.target.value)} /></label><label>Month<select disabled={!Number.isInteger(Number(leave.days)) || Number(leave.days) < 1 || Number(leave.days) > 31} value={leave.month ?? ''} onChange={(event) => onUpdate(leave.id, 'month', event.target.value)}><option value="">Choose a month</option>{monthNames.map((month, monthIndex) => <option key={month} value={monthIndex + 1}>{month}</option>)}</select></label></div>
+      <div className="monthly-leave-entry-fields"><label>Leave days<input type="number" inputMode="numeric" min="1" step="1" placeholder="Enter days first" value={leave.days} onChange={(event) => onUpdate(leave.id, 'days', event.target.value)} /></label><label>Starting month<select disabled={!Number.isInteger(Number(leave.days)) || Number(leave.days) < 1} value={leave.month ?? ''} onChange={(event) => onUpdate(leave.id, 'month', event.target.value)}><option value="">Choose a starting month</option>{monthNames.map((month, monthIndex) => <option key={month} value={monthIndex + 1}>{month}</option>)}</select></label></div>
     </div>)}</div>
     <button type="button" className="button secondary add-leave-period" onClick={onAdd}><span aria-hidden="true">+</span> Add another {casual ? 'C/L' : 'E/L'} leave</button>
   </fieldset>
@@ -453,11 +453,11 @@ function PublicLeavePortal() {
       const month = entry.month!
       const days = Number(entry.days)
       const monthString = String(month).padStart(2, '0')
-      const lastDay = new Date(Date.UTC(applicationYear, month, 0)).getUTCDate()
-      return { leave_type, start_date: `${applicationYear}-${monthString}-01`, end_date: `${applicationYear}-${monthString}-${String(lastDay).padStart(2, '0')}`, requested_days: days, max_days: lastDay }
+      const endDate = new Date(Date.UTC(applicationYear, month - 1, days)).toISOString().slice(0, 10)
+      return { leave_type, start_date: `${applicationYear}-${monthString}-01`, end_date: endDate, requested_days: days }
     })
-    if (requested.some((period) => !Number.isInteger(period.requested_days) || period.requested_days < 1 || period.requested_days > period.max_days)) {
-      setError('Leave days must be a whole number and cannot exceed the days in the selected month.'); setBusy(false); return
+    if (requested.some((period) => !Number.isSafeInteger(period.requested_days) || period.requested_days < 1)) {
+      setError('Leave days must be a positive whole number.'); setBusy(false); return
     }
     const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, reason: '', periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
     if (invokeError || data?.error || !Array.isArray(data?.application_ids) || !data.application_ids.length) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your applications. Check the details and try again.'))
@@ -497,7 +497,7 @@ function PublicLeavePortal() {
           <PublicMonthlyLeaveSection type="E_L" leaves={leaveEntries.E_L} year={yearFor('E_L')} onYearChange={(year) => changeYear('E_L', year)} onUpdate={(id, field, value) => updateLeaveEntry('E_L', id, field, value)} onAdd={() => addLeaveEntry('E_L')} onRemove={(id) => removeLeaveEntry('E_L', id)} />
           <PublicMonthlyLeaveSection type="C_L" leaves={leaveEntries.C_L} year={yearFor('C_L')} onYearChange={(year) => changeYear('C_L', year)} onUpdate={(id, field, value) => updateLeaveEntry('C_L', id, field, value)} onAdd={() => addLeaveEntry('C_L')} onRemove={(id) => removeLeaveEntry('C_L', id)} />
         </div>
-        <p className="public-period-help">Enter the number of days first, then select the month. Add multiple E/L and C/L leave entries if needed.</p>
+        <p className="public-period-help">Enter the leave days first, then choose the starting month. If leave continues past that month, remaining days continue into the next month. Add multiple E/L and C/L entries if needed.</p>
         <div className="leave-route-choice-grid"><LeaveRouteChoices heading="FLP" name="public-flp" value={form.flp_option} onChange={(flp_option) => setForm({ ...form, flp_option })} /><LeaveRouteChoices heading="ADFLP" name="public-adflp" value={form.adflp_option} onChange={(adflp_option) => setForm({ ...form, adflp_option })} /></div>
         <ErrorText>{error}</ErrorText><button className="button primary public-submit" disabled={busy || !policy}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrow" /></button><p className="public-privacy"><Icon name="shield" /> Your details are shared with authorized command staff to process this leave application.</p>
       </form>
