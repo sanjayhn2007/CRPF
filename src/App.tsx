@@ -407,6 +407,7 @@ function PublicLeavePortal() {
   const initialForm = () => ({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', flp_option: 'NIL' as LeaveRouteChoice, adflp_option: 'NIL' as LeaveRouteChoice })
   const [form, setForm] = useState(initialForm)
   const [selectedMonths, setSelectedMonths] = useState<Record<LeaveMonthType, number[]>>({ E_L: [], C_L: [] })
+  const [selectedYear, setSelectedYear] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [trackedFno, setTrackedFno] = useState('')
@@ -440,10 +441,11 @@ function PublicLeavePortal() {
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(''); setBusy(true)
     if (!policy) { setError('Leave details are temporarily unavailable. Please try again later.'); setBusy(false); return }
+    const applicationYear = selectedYear ?? policy.leave_year
     const requested = (['E_L', 'C_L'] as const).flatMap((leave_type) => selectedMonths[leave_type].map((month) => {
       const monthString = String(month).padStart(2, '0')
-      const lastDay = new Date(Date.UTC(policy.leave_year, month, 0)).getUTCDate()
-      return { leave_type, start_date: `${policy.leave_year}-${monthString}-01`, end_date: `${policy.leave_year}-${monthString}-${String(lastDay).padStart(2, '0')}` }
+      const lastDay = new Date(Date.UTC(applicationYear, month, 0)).getUTCDate()
+      return { leave_type, start_date: `${applicationYear}-${monthString}-01`, end_date: `${applicationYear}-${monthString}-${String(lastDay).padStart(2, '0')}` }
     }))
     if (!requested.length) { setError('Select at least one month for E/L or C/L.'); setBusy(false); return }
     const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, reason: '', periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
@@ -461,6 +463,8 @@ function PublicLeavePortal() {
     ...current,
     [type]: current[type].includes(month) ? current[type].filter((item) => item !== month) : [...current[type], month].sort((a, b) => a - b),
   }))
+  const applicationYear = selectedYear ?? policy?.leave_year ?? new Date().getFullYear()
+  const applicationYears = [...new Set([...Array.from({ length: 51 }, (_, index) => 2000 + index), applicationYear])].sort((a, b) => a - b)
   return <main className="public-portal">
     <header className="public-header"><a className="public-brand" href="/"><CrpfLogo /><span><b>CRPF · COY LEAVE</b><small>PERSONNEL SERVICES</small></span></a><div className="public-header-actions"><LanguageToggle /><a className="admin-entry" href="/admin/login">Administrator sign in</a></div></header>
     <section className="public-hero"><div className="public-hero-copy"><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1><strong>A Legacy of</strong><br /><em>Courage, Service &amp; Sacrifice</em></h1><p>A simple service for personnel to apply for leave. No account or password is needed.</p></div><CrpfLogo className="public-hero-emblem" /></section>
@@ -476,11 +480,12 @@ function PublicLeavePortal() {
       </div>}
       <form className="public-form" onSubmit={(event) => void submit(event)}>
         <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label></div>
+        <label className="public-year-select">Leave year<select value={applicationYear} onChange={(event) => setSelectedYear(Number(event.target.value))}>{applicationYears.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
         <div className="public-calendar-sections">
-          <PublicMonthlyLeaveSection type="E_L" selectedMonths={selectedMonths.E_L} year={policy?.leave_year ?? new Date().getFullYear()} onToggle={(month) => toggleMonth('E_L', month)} />
-          <PublicMonthlyLeaveSection type="C_L" selectedMonths={selectedMonths.C_L} year={policy?.leave_year ?? new Date().getFullYear()} onToggle={(month) => toggleMonth('C_L', month)} />
+          <PublicMonthlyLeaveSection type="E_L" selectedMonths={selectedMonths.E_L} year={applicationYear} onToggle={(month) => toggleMonth('E_L', month)} />
+          <PublicMonthlyLeaveSection type="C_L" selectedMonths={selectedMonths.C_L} year={applicationYear} onToggle={(month) => toggleMonth('C_L', month)} />
         </div>
-        <p className="public-period-help">Choose any months in the {policy?.leave_year ?? new Date().getFullYear()} leave year. You can select E/L and C/L months in the same application.</p>
+        <p className="public-period-help">Choose E/L and C/L months for {applicationYear}. You can include both leave types in one application.</p>
         <div className="leave-route-choice-grid"><LeaveRouteChoices heading="FLP" name="public-flp" value={form.flp_option} onChange={(flp_option) => setForm({ ...form, flp_option })} /><LeaveRouteChoices heading="ADFLP" name="public-adflp" value={form.adflp_option} onChange={(adflp_option) => setForm({ ...form, adflp_option })} /></div>
         <ErrorText>{error}</ErrorText><button className="button primary public-submit" disabled={busy || !policy}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrow" /></button><p className="public-privacy"><Icon name="shield" /> Your details are shared with authorized command staff to process this leave application.</p>
       </form>
