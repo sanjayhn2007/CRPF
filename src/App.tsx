@@ -416,7 +416,7 @@ function App() {
           {tab === 'my-requests' && !isAdmin && <RequestsPage profile={profile} requests={requests.filter((item) => item.profile_id === profile.id)} leaves={leaves.filter((item) => item.profile_id === profile.id)} policy={policy} notify={announce} onChanged={refreshData} />}
           {tab === 'sanction' && isAdmin && <SanctionDesk leaves={leaves} statusFilter={statusFilter} setStatusFilter={setStatusFilter} notify={announce} onChanged={refreshData} />}
           {tab === 'inbox' && isAdmin && <RequestsInbox requests={requests.filter((item) => ['OPEN', 'REPLIED'].includes(item.status))} notify={announce} onChanged={refreshData} />}
-          {tab === 'users' && isAdmin && <UserManagement profiles={profiles} policy={policy} search={search} setSearch={setSearch} defaults={createDefaults} setDefaults={setCreateDefaults} notify={announce} onChanged={refreshData} />}
+          {tab === 'users' && isAdmin && <UserManagement profiles={profiles} leaves={leaves} policy={policy} search={search} setSearch={setSearch} defaults={createDefaults} setDefaults={setCreateDefaults} notify={announce} onChanged={refreshData} />}
           {tab === 'audit' && isAdmin && <AuditLog rows={audit} />}
           {loading && <div className="loading-line"><span className="loader small" /> Syncing latest records</div>}
         </div>
@@ -799,12 +799,13 @@ function RequestPayload({ payload }: { payload: Record<string, string | number |
 
 type UserForm = { fno: string; rank: string; full_name: string; platoon: string }
 
-function UserManagement({ profiles, policy, search, setSearch, defaults, setDefaults, notify, onChanged }: {
-  profiles: Profile[]; policy: LeavePolicy; search: string; setSearch: (value: string) => void; defaults: UserForm; setDefaults: (value: UserForm) => void
+function UserManagement({ profiles, leaves, policy, search, setSearch, defaults, setDefaults, notify, onChanged }: {
+  profiles: Profile[]; leaves: Leave[]; policy: LeavePolicy; search: string; setSearch: (value: string) => void; defaults: UserForm; setDefaults: (value: UserForm) => void
   notify: (message: string) => void; onChanged: () => Promise<void>
 }) {
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [editing, setEditing] = useState<Profile | null>(null); const [editForm, setEditForm] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '' })
   const [rankFilter, setRankFilter] = useState('ALL'); const [userStatusFilter, setUserStatusFilter] = useState('ALL')
+  const [leaveExportStatus, setLeaveExportStatus] = useState<'SANCTIONED' | 'REJECTED' | 'PENDING'>('SANCTIONED')
   const live = profiles.filter((person) => !person.deleted_at)
   const rankCounts = Object.keys(policy.posted_strength).map((rank) => ({ rank, count: live.filter((person) => person.rank === rank && person.status !== 'INACTIVE').length }))
   const filtered = profiles.filter((person) => [person.fno, person.full_name, person.rank, person.platoon, person.status].join(' ').toLowerCase().includes(search.toLowerCase())
@@ -883,7 +884,7 @@ function UserManagement({ profiles, policy, search, setSearch, defaults, setDefa
     else { notify('Account soft-deleted. Existing history is retained.'); await onChanged() }
     setBusy(false)
   }
-  return <><SectionTitle eyebrow="PERSONNEL DIRECTORY" title="User management" description="Create and maintain personnel accounts. The nominal roll is not shown here." right={<button className="button secondary" onClick={() => exportUsers(profiles)}><Icon name="download" /> Export users</button>} />
+  return <><SectionTitle eyebrow="PERSONNEL DIRECTORY" title="User management" description="Create and maintain personnel accounts. The nominal roll is not shown here." right={<div className="user-export-actions"><button className="button secondary" onClick={() => exportUsers(profiles)}><Icon name="download" /> Export users</button><label className="sr-only" htmlFor="leave-export-status">Application status to export</label><select id="leave-export-status" aria-label="Application status to export" value={leaveExportStatus} onChange={(event) => setLeaveExportStatus(event.target.value as typeof leaveExportStatus)}><option value="SANCTIONED">Accepted applications</option><option value="REJECTED">Rejected applications</option><option value="PENDING">Waiting applications</option></select><button className="button secondary" onClick={() => exportLeaveApplications(leaves, leaveExportStatus, notify)}><Icon name="download" /> Export applications</button></div>} />
     <div className="rank-count-grid">{rankCounts.map(({ rank, count }) => <div key={rank}><span>{rank}</span><b>{count}<small> / {policy.posted_strength[rank]}</small></b><div className="rank-count-bar"><i style={{ width: `${policy.posted_strength[rank] ? Math.min(100, count / policy.posted_strength[rank] * 100) : 0}%` }} /></div></div>)}</div>
     <ErrorText>{error}</ErrorText><div className="user-management-grid"><form onSubmit={createUser} className="panel create-user-panel"><div className="eyebrow">PERSONNEL ROSTER</div><h3>Add personnel details</h3><p>Add or update the personnel roster. Personnel do not need a login account.</p><label>Force Number<input required value={defaults.fno} onChange={(e) => setDefaults({ ...defaults, fno: e.target.value.toUpperCase() })} /></label><label>Full name<input required value={defaults.full_name} onChange={(e) => setDefaults({ ...defaults, full_name: e.target.value })} /></label><div className="form-row"><label>Rank<select value={defaults.rank} onChange={(e) => setDefaults({ ...defaults, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input value={defaults.platoon} onChange={(e) => setDefaults({ ...defaults, platoon: e.target.value })} /></label></div><button className="button primary full" disabled={busy}>Add personnel record</button>
       <div className="csv-import"><div><b>Bulk import CSV</b><small>Required headers: F/No, Rank, Name, Platoon</small></div><label className="button secondary compact-button"><Icon name="download" /> Choose CSV<input type="file" accept=".csv,text/csv" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = '' }} /></label></div></form>
@@ -917,6 +918,17 @@ function parseCsv(text: string) {
 function exportUsers(rows: Profile[]) {
   const content = ['F/No,Rank,Name,Platoon,Role,Status', ...rows.map((person) => [person.fno, person.rank, person.full_name, person.platoon, person.role, person.deleted_at ? 'DELETED' : person.status].map((cell) => `"${String(cell ?? '').replaceAll('"', '""')}"`).join(','))].join('\r\n')
   const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = 'crpf-user-directory.csv'; link.click(); URL.revokeObjectURL(url)
+}
+
+function exportLeaveApplications(rows: Leave[], status: 'SANCTIONED' | 'REJECTED' | 'PENDING', notify: (message: string) => void) {
+  const filtered = rows.filter((item) => item.status === status)
+  if (filtered.length === 0) { notify(`No ${status === 'SANCTIONED' ? 'accepted' : status === 'REJECTED' ? 'rejected' : 'waiting'} applications to export.`); return }
+  const headers = ['Force No.', 'Name', 'Rank', 'Platoon', 'Leave type', 'Days', 'Start date', 'End date', 'Contact', 'Status', 'Reason', 'Admin remarks']
+  const csvCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
+  const ordered = [...filtered].sort((a, b) => a.fno.localeCompare(b.fno) || a.start_date.localeCompare(b.start_date))
+  const content = [headers.map(csvCell).join(','), ...ordered.map((item) => [item.fno, item.full_name, item.rank, item.platoon, leaveLabel(item.leave_type), item.days, item.start_date, item.end_date, item.contact, item.status, item.reason, item.remarks].map(csvCell).join(','))].join('\r\n')
+  const blob = new Blob([`\uFEFF${content}`], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `crpf-${status.toLowerCase()}-leave-applications.csv`; document.body.appendChild(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function exportExcel(rows: Leave[]) {
