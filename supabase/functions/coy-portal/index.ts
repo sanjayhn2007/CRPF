@@ -17,6 +17,19 @@ const daysFor = (start: string, end: string) => {
   const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
   return Number.isFinite(first) && Number.isFinite(last) && last >= first ? Math.floor((last - first) / 86_400_000) + 1 : 0
 }
+const guestGovernmentHolidays = new Set(['2027-01-14', '2027-03-10', '2027-03-23', '2027-03-26', '2027-05-17', '2027-05-20', '2027-06-16', '2027-10-02', '2027-10-08', '2027-10-09', '2027-11-14', '2027-12-25'])
+const guestRestrictedHolidays = new Set(['2027-01-01', '2027-03-02', '2027-03-05', '2027-03-06', '2027-03-11', '2027-03-19', '2027-03-20', '2027-03-22', '2027-03-28', '2027-04-07', '2027-04-14', '2027-04-15', '2027-08-05', '2027-08-17', '2027-09-04', '2027-09-12', '2027-10-06', '2027-10-07', '2027-10-15', '2027-10-18', '2027-10-28', '2027-10-30', '2027-10-31', '2027-11-04', '2027-11-24', '2027-12-24'])
+const guestLeaveDays = (start: string, end: string) => {
+  const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return 0
+  let count = 0
+  for (let day = first; day <= last; day += 86_400_000) {
+    const date = new Date(day)
+    const key = date.toISOString().slice(0, 10)
+    if (date.getUTCDay() !== 0 && !guestGovernmentHolidays.has(key)) count += 1
+  }
+  return count
+}
 
 type UserInput = { fno: string; rank: string; full_name: string; platoon?: string }
 type RailTrainInput = { from: string; to: string; train_number: string; train_name: string; coach: string; serial: string; journey_date: string }
@@ -129,14 +142,14 @@ Deno.serve(async (req: Request) => {
     if (op === 'public_policy') {
       const { data, error } = await admin.from('leave_policy').select('leave_year,el_quota,cl_quota').eq('id', true).single()
       if (error || !data) throw error ?? new Error('Leave policy is not configured')
-      return response({ policy: { ...data, cl_quota: 15 } })
+      return response({ policy: data })
     }
 
     if (op === 'guest_leave_status') {
       const fno = String(body.fno ?? '').trim().toUpperCase()
       if (!/^[A-Z0-9/-]{1,24}$/.test(fno)) return response({ error: 'Enter a valid Force Number.' }, 400)
       const { data, error } = await admin.from('leave_applications')
-        .select('id,status,remarks,start_date,end_date,leave_type,onward_ticket_date,return_ticket_date')
+        .select('id,application_group_id,status,remarks,start_date,end_date,leave_type,flp_option,adflp_option')
         .ilike('fno', fno).order('created_at', { ascending: false }).limit(120)
       if (error) throw error
       return response({ applications: data ?? [] })
@@ -144,29 +157,27 @@ Deno.serve(async (req: Request) => {
 
     if (op === 'submit_guest_leave_batch') {
       const input = body.application ?? {}
+      const validRouteOptions = ['HOME_TOWN_TO_DUTY_PLACE', 'DUTY_PLACE_TO_HOME_TOWN', 'BOTH_SIDE', 'NIL']
+      const flpOption = String(input.flp_option ?? 'NIL')
+      const adflpOption = String(input.adflp_option ?? 'NIL')
+      if (!validRouteOptions.includes(flpOption) || !validRouteOptions.includes(adflpOption)) {
+        return response({ error: 'Choose one valid option for FLP and ADFLP.' }, 400)
+      }
       const periods = input.periods
       if (!Array.isArray(periods) || !periods.length || periods.length > 120) return response({ error: 'Add at least one leave date period.' }, 400)
       const validPeriods = periods.map((period: Record<string, unknown>) => ({
         leave_type: String(period?.leave_type ?? ''), start_date: String(period?.start_date ?? ''), end_date: String(period?.end_date ?? ''),
       }))
-      if (validPeriods.some((period) => !['E_L', 'C_L'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date))) {
-        return response({ error: 'Choose valid Earned Leave or Casual Leave dates.' }, 400)
+      if (validPeriods.some((period) => !['E_L', 'C_L', 'R_H'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date)
+        || (period.leave_type === 'R_H' && (period.start_date !== period.end_date || !guestRestrictedHolidays.has(period.start_date))))) {
+        return response({ error: 'Choose valid Earned Leave, Casual Leave, or listed Restricted Holiday dates.' }, 400)
       }
+      if (validPeriods.filter((period) => period.leave_type === 'R_H').length > 2) return response({ error: 'Choose no more than two restricted holidays.' }, 400)
       const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && (!outboundTrains || input.ticket_mode !== 'RAIL')) return response({ error: 'Add complete rail train options.' }, 400)
       const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Choose a journey date and complete every outbound train option.' }, 400)
       if (input.return_ticket && (!input.govt_ticket || !returnTrains)) return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
-      const totals = validPeriods.reduce((sum, period) => {
-        const days = daysFor(period.start_date, period.end_date)
-        if (period.leave_type === 'E_L') sum.el += days
-        else sum.cl += days
-        return sum
-      }, { el: 0, cl: 0 })
-      const { data: policy, error: policyError } = await admin.from('leave_policy').select('leave_year,el_quota,cl_quota').eq('id', true).single()
-      if (policyError || !policy) throw policyError ?? new Error('Leave policy is not configured')
-      const clQuota = Math.min(Number(policy.cl_quota) || 15, 15)
-      if (totals.el > policy.el_quota || totals.cl > clQuota) return response({ error: `Selected periods exceed the annual balance. E/L: ${totals.el}/${policy.el_quota}, C/L: ${totals.cl}/${clQuota}.` }, 400)
       const { data: applicationIds, error } = await admin.rpc('submit_guest_leave_batch', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_contact: input.contact, p_reason: input.reason ?? '', p_periods: validPeriods,
@@ -175,8 +186,13 @@ Deno.serve(async (req: Request) => {
         p_return_trains: returnTrains,
       })
       if (error) throw error
+      const applicationGroupId = crypto.randomUUID()
+      const { error: routeError } = await admin.from('leave_applications')
+        .update({ application_group_id: applicationGroupId, flp_option: flpOption, adflp_option: adflpOption })
+        .in('id', Array.isArray(applicationIds) ? applicationIds.map(String) : [])
+      if (routeError) throw routeError
       await log(null, 'GUEST_LEAVE_BATCH_SUBMITTED', String(input.fno ?? '').toUpperCase(), null, { application_ids: applicationIds, periods: validPeriods.length })
-      return response({ application_ids: applicationIds })
+      return response({ application_group_id: applicationGroupId, application_ids: applicationIds })
     }
 
     if (op === 'submit_guest_leave') {
@@ -194,13 +210,8 @@ Deno.serve(async (req: Request) => {
       if (input.return_ticket && (!input.govt_ticket || !returnTrains)) {
         return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
       }
-      const { data: policy, error: policyError } = await admin.from('leave_policy').select('el_quota,cl_quota').eq('id', true).single()
-      if (policyError || !policy) throw policyError ?? new Error('Leave policy is not configured')
       const requestedDays = daysFor(String(input.start_date ?? ''), String(input.end_date ?? ''))
-      const clQuota = Math.min(Number(policy.cl_quota) || 15, 15)
-      if (!requestedDays || (input.leave_type === 'C_L' && requestedDays > clQuota) || (input.leave_type === 'E_L' && requestedDays > policy.el_quota)) {
-        return response({ error: `Requested dates exceed the annual balance. E/L: ${policy.el_quota}, C/L: ${clQuota}.` }, 400)
-      }
+      if (!requestedDays) return response({ error: 'Choose valid leave dates.' }, 400)
       const { data: applicationId, error } = await admin.rpc('submit_guest_leave_with_trains', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,
@@ -278,7 +289,7 @@ Deno.serve(async (req: Request) => {
         profile: item.profile_id ? ((profileById.get(item.profile_id) as { fno: string; full_name: string; rank: string } | undefined) ?? null) : null,
       }))
       return response({
-        policy: { ...policyRes.data, cl_quota: 15 },
+        policy: policyRes.data,
         leaves,
         requests,
         profiles: profilesRes.data ?? [],

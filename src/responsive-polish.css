@@ -656,3 +656,22 @@ textarea {
     padding: clamp(26px, 3vw, 40px);
   }
 }
+
+.auth-mobile-legacy {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .auth-mobile-legacy {
+    display: block;
+    margin: 0 0 24px;
+    color: #293626;
+    font: 800 clamp(23px, 7vw, 32px)/1.14 Manrope, sans-serif;
+    letter-spacing: -0.8px;
+  }
+
+  .auth-mobile-legacy em {
+    color: #a77b27;
+    font-style: normal;
+  }
+}
