@@ -411,6 +411,7 @@ function PublicLeavePortal() {
   const [selectedYears, setSelectedYears] = useState<Record<LeaveMonthType, number | null>>({ E_L: null, C_L: null })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [showSubmissionSuccess, setShowSubmissionSuccess] = useState(false)
   const [trackedFno, setTrackedFno] = useState('')
   const [trackingInput, setTrackingInput] = useState('')
   const [applicationStatuses, setApplicationStatuses] = useState<{ id: string; application_group_id?: string | null; status: string; remarks: string; start_date: string; end_date: string; leave_type: string; flp_option?: LeaveRouteChoice | null; adflp_option?: LeaveRouteChoice | null }[]>([])
@@ -466,6 +467,7 @@ function PublicLeavePortal() {
       setTrackedFno(form.fno.trim().toUpperCase())
       setTrackingInput(form.fno.trim().toUpperCase())
       setApplicationStatuses(requested.map((period, index) => ({ id: ids[index], application_group_id: data.application_group_id ?? null, status: 'PENDING', remarks: '', start_date: period.start_date, end_date: period.end_date, leave_type: period.leave_type, flp_option: form.flp_option, adflp_option: form.adflp_option })))
+      setShowSubmissionSuccess(true)
     }
     setBusy(false)
   }
@@ -501,7 +503,7 @@ function PublicLeavePortal() {
         <div className="leave-route-choice-grid"><LeaveRouteChoices heading="FLP" name="public-flp" value={form.flp_option} onChange={(flp_option) => setForm({ ...form, flp_option })} /><LeaveRouteChoices heading="ADFLP" name="public-adflp" value={form.adflp_option} onChange={(adflp_option) => setForm({ ...form, adflp_option })} /></div>
         <ErrorText>{error}</ErrorText><button className="button primary public-submit" disabled={busy || !policy}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrow" /></button><p className="public-privacy"><Icon name="shield" /> Your details are shared with authorized command staff to process this leave application.</p>
       </form>
-    </section><footer className="public-footer">Central Reserve Police Force · Personnel leave services</footer>
+    </section>{showSubmissionSuccess && <div className="modal-backdrop submission-success-backdrop" role="presentation" onClick={() => setShowSubmissionSuccess(false)}><section className="modal-card submission-success-modal" role="dialog" aria-modal="true" aria-labelledby="submission-success-title" onClick={(event) => event.stopPropagation()}><div className="submission-success-badge" aria-hidden="true">✓</div><div className="eyebrow">LEAVE REQUEST RECEIVED</div><h2 id="submission-success-title">APPLICATION SUBMITTED, BOSS!</h2><p>Your application has been sent to the admin for review.</p><button className="button primary full" type="button" autoFocus onClick={() => setShowSubmissionSuccess(false)}>Okay</button></section></div>}<footer className="public-footer">Central Reserve Police Force · Personnel leave services</footer>
   </main>
 }
 
