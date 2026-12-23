@@ -230,6 +230,8 @@ function App() {
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [createDefaults, setCreateDefaults] = useState<UserForm>({ fno: '', rank: 'CT', full_name: '', platoon: '' })
   const lastAction = useRef(0)
+  const profileLoadId = useRef(0)
+  const dataLoadId = useRef(0)
 
   const announce = useCallback((message: string) => {
     setToast(message)
@@ -237,8 +239,10 @@ function App() {
   }, [])
 
   const loadProfile = useCallback(async (nextSession: Session | null) => {
+    const requestId = ++profileLoadId.current
     if (!supabase || !nextSession) { setProfile(null); return }
     const { data, error } = await supabase.from('profiles').select('*').eq('id', nextSession.user.id).maybeSingle()
+    if (requestId !== profileLoadId.current) return
     if (error) { setProfile(null); await supabase.auth.signOut(); return }
     if (!data || data.role !== 'ADMIN' || data.status !== 'ACTIVE' || data.deleted_at) {
       setProfile(null)
@@ -313,21 +317,30 @@ function App() {
   }, [session])
 
   const refreshData = useCallback(async () => {
-    if (!supabase || !session || !profile) return
+    if (!supabase || !session || !profile || profile.id !== session.user.id || profile.role !== 'ADMIN' || profile.status !== 'ACTIVE' || profile.deleted_at) return
+    const requestId = ++dataLoadId.current
+    const profileVersion = profileLoadId.current
     setLoading(true)
     setLoadError('')
-    const { data, error } = await supabase.functions.invoke('coy-portal', { body: { op: 'admin_data' } })
-    if (error || data?.error || !data?.policy) {
-      setLoadError(data?.error ?? await functionErrorMessage(error, 'Could not load the administrator data. Refresh and try again.'))
-      setLoading(false)
-      return
+    try {
+      const { data, error } = await supabase.functions.invoke('coy-portal', { body: { op: 'admin_data' } })
+      if (requestId !== dataLoadId.current || profileVersion !== profileLoadId.current) return
+      if (error || data?.error || !data?.policy) {
+        setLoadError(data?.error ?? await functionErrorMessage(error, 'Could not load the administrator data. Refresh and try again.'))
+        return
+      }
+      setPolicy({ ...(data.policy as LeavePolicy), cl_quota: 15 })
+      setLeaves((data.leaves ?? []) as Leave[])
+      setRequests((data.requests ?? []) as RequestRow[])
+      setProfiles((data.profiles ?? []) as Profile[])
+      setAudit((data.audit ?? []) as Record<string, unknown>[])
+    } catch (error) {
+      if (requestId === dataLoadId.current && profileVersion === profileLoadId.current) {
+        setLoadError(await functionErrorMessage(error, 'Could not load the administrator data. Check your connection and retry.'))
+      }
+    } finally {
+      if (requestId === dataLoadId.current && profileVersion === profileLoadId.current) setLoading(false)
     }
-    setPolicy({ ...(data.policy as LeavePolicy), cl_quota: 15 })
-    setLeaves((data.leaves ?? []) as Leave[])
-    setRequests((data.requests ?? []) as RequestRow[])
-    setProfiles((data.profiles ?? []) as Profile[])
-    setAudit((data.audit ?? []) as Record<string, unknown>[])
-    setLoading(false)
   }, [session, profile])
 
   useEffect(() => {
@@ -365,9 +378,10 @@ function App() {
   if (booting) return <div className="full-loader"><span className="loader" /> Loading your secure portal…</div>
   if (!isSupabaseConfigured || !supabase) return <SetupScreen />
   if (!session || !profile) return isAdminRoute ? <LoginScreen portal="admin" onSignedIn={onSignedIn} authNotice={authNotice} /> : <PublicLeavePortal />
+  if (profile.id !== session.user.id) return <div className="full-loader"><span className="loader" /> Loading your secure portal…</div>
   if (profile.status === 'LOCKED') return <LockedScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
   if (profile.status === 'PENDING') return <AwaitingApprovalScreen fno={profile.fno} onLogout={() => void supabase.auth.signOut()} />
-  if (!policy) return <PolicyLoadError busy={loading} onRetry={() => void refreshData()} onLogout={() => void supabase.auth.signOut()} />
+  if (!policy) return <PolicyLoadError busy={loading} error={loadError} onRetry={() => void refreshData()} onLogout={() => void supabase.auth.signOut()} />
 
   const isAdmin = profile.role === 'ADMIN'
   const openRequests = requests.filter((item) => item.status === 'OPEN').length
@@ -427,8 +441,8 @@ function App() {
   )
 }
 
-function PolicyLoadError({ busy, onRetry, onLogout }: { busy: boolean; onRetry: () => void; onLogout: () => void }) {
-  return <div className="auth-screen"><div className="auth-card centered"><div className="lock-mark"><Icon name="file" /></div><div className="eyebrow">PORTAL DATA UNAVAILABLE</div><h1>Could not load Coy policy</h1><p>The portal is signed in, but the leave policy could not be read. Retry the database request, or sign out and try again.</p><button className="button primary full" disabled={busy} onClick={onRetry}>{busy ? 'Retrying…' : 'Retry'}</button><button className="text-button full" onClick={onLogout}>Sign out</button></div></div>
+function PolicyLoadError({ busy, error, onRetry, onLogout }: { busy: boolean; error: string; onRetry: () => void; onLogout: () => void }) {
+  return <div className="auth-screen"><div className="auth-card centered"><div className="lock-mark"><Icon name="file" /></div><div className="eyebrow">PORTAL DATA UNAVAILABLE</div><h1>Could not load admin data</h1><p>{error || 'The portal could not load the latest administrator data. Retry the database request, or sign out and try again.'}</p><button className="button primary full" disabled={busy} onClick={onRetry}>{busy ? 'Retrying…' : 'Retry'}</button><button className="text-button full" onClick={onLogout}>Sign out</button></div></div>
 }
 
 function SetupScreen() {
