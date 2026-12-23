@@ -23,6 +23,8 @@ const leaveRouteChoices: { value: LeaveRouteChoice; label: string }[] = [
   { value: 'NIL', label: 'NIL' },
 ]
 type LeaveMonthType = 'E_L' | 'C_L'
+type MonthlyLeaveDraft = { id: string; days: string; month: number | null }
+const createMonthlyLeaveDraft = (): MonthlyLeaveDraft => ({ id: crypto.randomUUID(), days: '', month: null })
 const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 type Leave = {
   id: string; application_group_id?: string | null; profile_id: string | null; fno: string; rank: string; full_name: string; platoon: string; leave_type: string
@@ -119,22 +121,19 @@ export function RailTrainOptions({ title, options, onChange, minDate = dateInput
     {options.length >= 8 && <small className="rail-options-limit">You can add up to 8 train options.</small>}
   </section>
 }
-function PublicMonthlyLeaveSection({ type, selectedMonths, year, onYearChange, onToggle }: { type: LeaveMonthType; selectedMonths: number[]; year: number; onYearChange: (year: number) => void; onToggle: (month: number) => void }) {
+function PublicMonthlyLeaveSection({ type, leaves, year, onYearChange, onUpdate, onAdd, onRemove }: { type: LeaveMonthType; leaves: MonthlyLeaveDraft[]; year: number; onYearChange: (year: number) => void; onUpdate: (id: string, field: 'days' | 'month', value: string) => void; onAdd: () => void; onRemove: (id: string) => void }) {
   const casual = type === 'C_L'
   const label = casual ? 'Casual Leave' : 'Earned Leave'
   const years = [...new Set([...Array.from({ length: 51 }, (_, index) => 2000 + index), year])].sort((a, b) => a - b)
   return <fieldset className={`public-leave-calendar ${casual ? 'casual' : 'earned'}`}>
-    <legend>{label} months ({casual ? 'C/L' : 'E/L'})</legend>
+    <legend>{label} requests ({casual ? 'C/L' : 'E/L'})</legend>
     <label className="public-year-select">Leave year<select value={year} onChange={(event) => onYearChange(Number(event.target.value))}>{years.map((optionYear) => <option key={optionYear} value={optionYear}>{optionYear}</option>)}</select></label>
-    <div className="leave-calendar-summary"><p>Select one or more months for admin review.</p><b>{selectedMonths.length} selected</b></div>
-    <div className="public-month-grid">{monthNames.map((month, index) => {
-      const monthNumber = index + 1
-      const checked = selectedMonths.includes(monthNumber)
-      return <label className={`public-month-choice ${checked ? 'selected' : ''}`} key={month}>
-        <input type="checkbox" checked={checked} onChange={() => onToggle(monthNumber)} />
-        <span>{month}</span>
-      </label>
-    })}</div>
+    <div className="leave-calendar-summary"><p>Enter days first, then choose the month.</p><b>{leaves.length} leave {leaves.length === 1 ? 'entry' : 'entries'}</b></div>
+    <div className="monthly-leave-list">{leaves.map((leave, index) => <div className="monthly-leave-entry" key={leave.id}>
+      <div className="monthly-leave-entry-heading"><b>{label} leave {index + 1}</b>{leaves.length > 1 && <button type="button" className="rail-remove-option" onClick={() => onRemove(leave.id)}>Remove</button>}</div>
+      <div className="monthly-leave-entry-fields"><label>Leave days<input type="number" inputMode="numeric" min="1" max="31" step="1" placeholder="Enter days first" value={leave.days} onChange={(event) => onUpdate(leave.id, 'days', event.target.value)} /></label><label>Month<select disabled={!Number.isInteger(Number(leave.days)) || Number(leave.days) < 1 || Number(leave.days) > 31} value={leave.month ?? ''} onChange={(event) => onUpdate(leave.id, 'month', event.target.value)}><option value="">Choose a month</option>{monthNames.map((month, monthIndex) => <option key={month} value={monthIndex + 1}>{month}</option>)}</select></label></div>
+    </div>)}</div>
+    <button type="button" className="button secondary add-leave-period" onClick={onAdd}><span aria-hidden="true">+</span> Add another {casual ? 'C/L' : 'E/L'} leave</button>
   </fieldset>
 }
 const leaveLabel = (value: string) => leaveTypes[value] ?? value.replaceAll('_', ' ')
@@ -408,7 +407,7 @@ function PublicLeavePortal() {
   const [policy, setPolicy] = useState<{ leave_year: number; el_quota: number; cl_quota: number } | null>(null)
   const initialForm = () => ({ full_name: '', fno: '', rank: 'CT', platoon: '', contact: '', flp_option: 'NIL' as LeaveRouteChoice, adflp_option: 'NIL' as LeaveRouteChoice })
   const [form, setForm] = useState(initialForm)
-  const [selectedMonths, setSelectedMonths] = useState<Record<LeaveMonthType, number[]>>({ E_L: [], C_L: [] })
+  const [leaveEntries, setLeaveEntries] = useState<Record<LeaveMonthType, MonthlyLeaveDraft[]>>({ E_L: [createMonthlyLeaveDraft()], C_L: [createMonthlyLeaveDraft()] })
   const [selectedYears, setSelectedYears] = useState<Record<LeaveMonthType, number | null>>({ E_L: null, C_L: null })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -443,13 +442,23 @@ function PublicLeavePortal() {
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(''); setBusy(true)
     if (!policy) { setError('Leave details are temporarily unavailable. Please try again later.'); setBusy(false); return }
-    const requested = (['E_L', 'C_L'] as const).flatMap((leave_type) => selectedMonths[leave_type].map((month) => {
+    const allEntries = (['E_L', 'C_L'] as const).flatMap((leave_type) => leaveEntries[leave_type].map((entry) => ({ leave_type, entry })))
+    if (allEntries.some(({ entry }) => (entry.days !== '' || entry.month !== null) && (!entry.days || entry.month === null))) {
+      setError('Enter the leave days and choose a month for each leave entry.'); setBusy(false); return
+    }
+    const selectedEntries = allEntries.filter(({ entry }) => entry.days !== '' && entry.month !== null)
+    if (!selectedEntries.length) { setError('Add at least one E/L or C/L leave entry.'); setBusy(false); return }
+    const requested = selectedEntries.map(({ leave_type, entry }) => {
       const applicationYear = selectedYears[leave_type] ?? policy.leave_year
+      const month = entry.month!
+      const days = Number(entry.days)
       const monthString = String(month).padStart(2, '0')
       const lastDay = new Date(Date.UTC(applicationYear, month, 0)).getUTCDate()
-      return { leave_type, start_date: `${applicationYear}-${monthString}-01`, end_date: `${applicationYear}-${monthString}-${String(lastDay).padStart(2, '0')}` }
-    }))
-    if (!requested.length) { setError('Select at least one month for E/L or C/L.'); setBusy(false); return }
+      return { leave_type, start_date: `${applicationYear}-${monthString}-01`, end_date: `${applicationYear}-${monthString}-${String(lastDay).padStart(2, '0')}`, requested_days: days, max_days: lastDay }
+    })
+    if (requested.some((period) => !Number.isInteger(period.requested_days) || period.requested_days < 1 || period.requested_days > period.max_days)) {
+      setError('Leave days must be a whole number and cannot exceed the days in the selected month.'); setBusy(false); return
+    }
     const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, reason: '', periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
     if (invokeError || data?.error || !Array.isArray(data?.application_ids) || !data.application_ids.length) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your applications. Check the details and try again.'))
     else {
@@ -461,10 +470,12 @@ function PublicLeavePortal() {
     setBusy(false)
   }
   const trackApplications = (event: FormEvent) => { event.preventDefault(); setStatusError(''); setApplicationStatuses([]); setTrackedFno(trackingInput.trim().toUpperCase()) }
-  const toggleMonth = (type: LeaveMonthType, month: number) => setSelectedMonths((current) => ({
+  const addLeaveEntry = (type: LeaveMonthType) => setLeaveEntries((current) => ({ ...current, [type]: [...current[type], createMonthlyLeaveDraft()] }))
+  const updateLeaveEntry = (type: LeaveMonthType, id: string, field: 'days' | 'month', value: string) => setLeaveEntries((current) => ({
     ...current,
-    [type]: current[type].includes(month) ? current[type].filter((item) => item !== month) : [...current[type], month].sort((a, b) => a - b),
+    [type]: current[type].map((entry) => entry.id === id ? { ...entry, [field]: field === 'days' ? value : value ? Number(value) : null } : entry),
   }))
+  const removeLeaveEntry = (type: LeaveMonthType, id: string) => setLeaveEntries((current) => ({ ...current, [type]: current[type].filter((entry) => entry.id !== id) }))
   const yearFor = (type: LeaveMonthType) => selectedYears[type] ?? policy?.leave_year ?? new Date().getFullYear()
   const changeYear = (type: LeaveMonthType, year: number) => setSelectedYears((current) => ({ ...current, [type]: year }))
   return <main className="public-portal">
@@ -483,10 +494,10 @@ function PublicLeavePortal() {
       <form className="public-form" onSubmit={(event) => void submit(event)}>
         <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label></div>
         <div className="public-calendar-sections">
-          <PublicMonthlyLeaveSection type="E_L" selectedMonths={selectedMonths.E_L} year={yearFor('E_L')} onYearChange={(year) => changeYear('E_L', year)} onToggle={(month) => toggleMonth('E_L', month)} />
-          <PublicMonthlyLeaveSection type="C_L" selectedMonths={selectedMonths.C_L} year={yearFor('C_L')} onYearChange={(year) => changeYear('C_L', year)} onToggle={(month) => toggleMonth('C_L', month)} />
+          <PublicMonthlyLeaveSection type="E_L" leaves={leaveEntries.E_L} year={yearFor('E_L')} onYearChange={(year) => changeYear('E_L', year)} onUpdate={(id, field, value) => updateLeaveEntry('E_L', id, field, value)} onAdd={() => addLeaveEntry('E_L')} onRemove={(id) => removeLeaveEntry('E_L', id)} />
+          <PublicMonthlyLeaveSection type="C_L" leaves={leaveEntries.C_L} year={yearFor('C_L')} onYearChange={(year) => changeYear('C_L', year)} onUpdate={(id, field, value) => updateLeaveEntry('C_L', id, field, value)} onAdd={() => addLeaveEntry('C_L')} onRemove={(id) => removeLeaveEntry('C_L', id)} />
         </div>
-        <p className="public-period-help">Choose months and years separately for E/L and C/L. You can include both leave types in one application.</p>
+        <p className="public-period-help">Enter the number of days first, then select the month. Add multiple E/L and C/L leave entries if needed.</p>
         <div className="leave-route-choice-grid"><LeaveRouteChoices heading="FLP" name="public-flp" value={form.flp_option} onChange={(flp_option) => setForm({ ...form, flp_option })} /><LeaveRouteChoices heading="ADFLP" name="public-adflp" value={form.adflp_option} onChange={(adflp_option) => setForm({ ...form, adflp_option })} /></div>
         <ErrorText>{error}</ErrorText><button className="button primary public-submit" disabled={busy || !policy}>{busy ? 'Submitting…' : 'Submit application'}<Icon name="arrow" /></button><p className="public-privacy"><Icon name="shield" /> Your details are shared with authorized command staff to process this leave application.</p>
       </form>

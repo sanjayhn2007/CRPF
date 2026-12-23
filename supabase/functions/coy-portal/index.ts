@@ -160,17 +160,18 @@ Deno.serve(async (req: Request) => {
       const periods = input.periods
       if (!Array.isArray(periods) || !periods.length || periods.length > 120) return response({ error: 'Add at least one leave date period.' }, 400)
       const validPeriods = periods.map((period: Record<string, unknown>) => ({
-        leave_type: normalizeGuestLeaveType(period?.leave_type ?? period?.leaveType ?? period?.type), start_date: String(period?.start_date ?? period?.startDate ?? ''), end_date: String(period?.end_date ?? period?.endDate ?? ''),
+        leave_type: normalizeGuestLeaveType(period?.leave_type ?? period?.leaveType ?? period?.type), start_date: String(period?.start_date ?? period?.startDate ?? ''), end_date: String(period?.end_date ?? period?.endDate ?? ''), requested_days: Number(period?.requested_days ?? period?.days),
       }))
-      if (validPeriods.some((period) => !['E_L', 'C_L'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date))) {
-        return response({ error: 'Choose valid E/L or C/L month ranges.' }, 400)
+      if (validPeriods.some((period) => !['E_L', 'C_L'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date)
+        || !Number.isInteger(period.requested_days) || period.requested_days < 1 || period.requested_days > daysFor(period.start_date, period.end_date))) {
+        return response({ error: 'Enter valid leave days and choose a month for each E/L or C/L entry.' }, 400)
       }
       const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && (!outboundTrains || input.ticket_mode !== 'RAIL')) return response({ error: 'Add complete rail train options.' }, 400)
       const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Choose a journey date and complete every outbound train option.' }, 400)
       if (input.return_ticket && (!input.govt_ticket || !returnTrains)) return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
-      const { data: applicationIds, error } = await admin.rpc('submit_guest_leave_batch', {
+      const { data: applicationIds, error } = await admin.rpc('submit_guest_month_leave_batch', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_contact: input.contact, p_reason: input.reason ?? '', p_periods: validPeriods,
         p_ticket: Boolean(input.govt_ticket), p_ticket_trains: outboundTrains, p_onward_ticket_date: outboundTrains?.[0]?.journey_date ?? null,
