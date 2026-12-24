@@ -427,33 +427,40 @@ function PublicLeavePortal() {
   const [error, setError] = useState('')
   const [showSubmissionSuccess, setShowSubmissionSuccess] = useState(false)
   const [trackedFno, setTrackedFno] = useState('')
+  const [trackedContact, setTrackedContact] = useState('')
   const [trackingInput, setTrackingInput] = useState('')
+  const [trackingContactInput, setTrackingContactInput] = useState('')
   const [applicationStatuses, setApplicationStatuses] = useState<{ id: string; application_group_id?: string | null; status: string; remarks: string; start_date: string; end_date: string; leave_type: string; flp_option?: LeaveRouteChoice | null; adflp_option?: LeaveRouteChoice | null }[]>([])
   const [statusLoading, setStatusLoading] = useState(false)
   const [statusError, setStatusError] = useState('')
-  const loadApplicationStatus = useCallback(async (fno: string) => {
+  const loadApplicationStatus = useCallback(async (fno: string, contact: string) => {
     setStatusLoading(true)
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'guest_leave_status', fno } })
-    if (invokeError || data?.error || !Array.isArray(data?.applications)) {
-      setStatusError(data?.error ?? await functionErrorMessage(invokeError, 'Could not check your application status.'))
-    } else {
-      setApplicationStatuses(data.applications)
-      setStatusError('')
+    try {
+      const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'guest_leave_status', fno, contact } })
+      if (invokeError || data?.error || !Array.isArray(data?.applications)) {
+        setStatusError(data?.error ?? await functionErrorMessage(invokeError, 'Could not check your application status.'))
+      } else {
+        setApplicationStatuses(data.applications)
+        setStatusError('')
+      }
+    } catch (error) {
+      setStatusError(await functionErrorMessage(error, 'Could not check your application status. Check your connection and retry.'))
+    } finally {
+      setStatusLoading(false)
     }
-    setStatusLoading(false)
   }, [])
   useEffect(() => {
-    if (trackedFno) void Promise.resolve().then(() => loadApplicationStatus(trackedFno))
+    if (trackedFno && trackedContact) void Promise.resolve().then(() => loadApplicationStatus(trackedFno, trackedContact))
     void supabase?.functions.invoke('coy-portal', { body: { op: 'public_policy' } }).then(({ data, error: invokeError }) => {
-    if (invokeError || !data?.policy) setError('Leave details are temporarily unavailable. Please try again later.')
-    else setPolicy(data.policy as { leave_year: number; el_quota: number; cl_quota: number })
-  })
-  }, [trackedFno, loadApplicationStatus])
+      if (invokeError || !data?.policy) setError('Leave details are temporarily unavailable. Please try again later.')
+      else setPolicy(data.policy as { leave_year: number; el_quota: number; cl_quota: number })
+    }).catch(() => setError('Leave details are temporarily unavailable. Please try again later.'))
+  }, [trackedFno, trackedContact, loadApplicationStatus])
   useEffect(() => {
-    if (!trackedFno || !applicationStatuses.some((application) => application.status === 'PENDING')) return
-    const timer = window.setInterval(() => void loadApplicationStatus(trackedFno), 12_000)
+    if (!trackedFno || !trackedContact || !applicationStatuses.some((application) => application.status === 'PENDING')) return
+    const timer = window.setInterval(() => void loadApplicationStatus(trackedFno, trackedContact), 12_000)
     return () => window.clearInterval(timer)
-  }, [trackedFno, applicationStatuses, loadApplicationStatus])
+  }, [trackedFno, trackedContact, applicationStatuses, loadApplicationStatus])
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(''); setBusy(true)
     if (!policy) { setError('Leave details are temporarily unavailable. Please try again later.'); setBusy(false); return }
@@ -474,18 +481,25 @@ function PublicLeavePortal() {
     if (requested.some((period) => !Number.isSafeInteger(period.requested_days) || period.requested_days < 1)) {
       setError('Leave days must be a positive whole number.'); setBusy(false); return
     }
-    const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, reason: '', periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
-    if (invokeError || data?.error || !Array.isArray(data?.application_ids) || !data.application_ids.length) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your applications. Check the details and try again.'))
-    else {
-      const ids = data.application_ids.map(String)
-      setTrackedFno(form.fno.trim().toUpperCase())
-      setTrackingInput(form.fno.trim().toUpperCase())
-      setApplicationStatuses(requested.map((period, index) => ({ id: ids[index], application_group_id: data.application_group_id ?? null, status: 'PENDING', remarks: '', start_date: period.start_date, end_date: period.end_date, leave_type: period.leave_type, flp_option: form.flp_option, adflp_option: form.adflp_option })))
-      setShowSubmissionSuccess(true)
+    try {
+      const { data, error: invokeError } = await supabase!.functions.invoke('coy-portal', { body: { op: 'submit_guest_leave_batch', application: { ...form, reason: '', periods: requested, fno: form.fno.trim().toUpperCase(), full_name: form.full_name.trim(), platoon: form.platoon.trim(), contact: form.contact.trim() } } })
+      if (invokeError || data?.error || !Array.isArray(data?.application_ids) || !data.application_ids.length) setError(data?.error ?? await functionErrorMessage(invokeError, 'Could not submit your applications. Check the details and try again.'))
+      else {
+        const ids = data.application_ids.map(String)
+        setTrackedFno(form.fno.trim().toUpperCase())
+        setTrackedContact(form.contact.trim())
+        setTrackingInput(form.fno.trim().toUpperCase())
+        setTrackingContactInput(form.contact.trim())
+        setApplicationStatuses(requested.map((period, index) => ({ id: ids[index], application_group_id: data.application_group_id ?? null, status: 'PENDING', remarks: '', start_date: period.start_date, end_date: period.end_date, leave_type: period.leave_type, flp_option: form.flp_option, adflp_option: form.adflp_option })))
+        setShowSubmissionSuccess(true)
+      }
+    } catch (error) {
+      setError(await functionErrorMessage(error, 'Could not submit your applications. Check your connection and try again.'))
+    } finally {
+      setBusy(false)
     }
-    setBusy(false)
   }
-  const trackApplications = (event: FormEvent) => { event.preventDefault(); setStatusError(''); setApplicationStatuses([]); setTrackedFno(trackingInput.trim().toUpperCase()) }
+  const trackApplications = (event: FormEvent) => { event.preventDefault(); setStatusError(''); setApplicationStatuses([]); setTrackedFno(trackingInput.trim().toUpperCase()); setTrackedContact(trackingContactInput.trim()) }
   const addLeaveEntry = (type: LeaveMonthType) => setLeaveEntries((current) => ({ ...current, [type]: [...current[type], createMonthlyLeaveDraft()] }))
   const updateLeaveEntry = (type: LeaveMonthType, id: string, field: 'days' | 'month', value: string) => setLeaveEntries((current) => ({
     ...current,
@@ -498,14 +512,14 @@ function PublicLeavePortal() {
     <header className="public-header"><a className="public-brand" href="/"><CrpfLogo /><span><b>CRPF · COY LEAVE</b><small>PERSONNEL SERVICES</small></span></a><div className="public-header-actions"><LanguageToggle /><a className="admin-entry" href="/admin/login">Administrator sign in</a></div></header>
     <section className="public-hero"><div className="public-hero-copy"><div className="eyebrow">CENTRAL RESERVE POLICE FORCE</div><h1><strong>A Legacy of</strong><br /><em>Courage, Service &amp; Sacrifice</em></h1><p>A simple service for personnel to apply for leave. No account or password is needed.</p></div><CrpfLogo className="public-hero-emblem" /></section>
     <section className="public-form-wrap"><div className="public-form-heading"><div><div className="eyebrow">PERSONNEL SERVICES</div><h2 className="application-legacy-heading">A Legacy of Courage, Service &amp; Sacrifice</h2><h3>Leave application</h3><p>Enter your details and select the months requested. No account or password is needed.</p></div></div>
-      <form className="public-status-lookup" onSubmit={trackApplications}><div className="status-lookup-copy"><b>Check application status</b><span>Enter your Force Number to see the status of your submitted leave applications.</span></div><label>Force Number<input required maxLength={24} autoComplete="off" value={trackingInput} onChange={(event) => setTrackingInput(event.target.value.toUpperCase())} /></label><button className="button secondary" disabled={statusLoading}>{statusLoading ? 'Checking…' : 'Check status'}</button></form>
+      <form className="public-status-lookup" onSubmit={trackApplications}><div className="status-lookup-copy"><b>Check application status</b><span>Enter the Force Number and contact number used in the application.</span></div><label>Force Number<input required maxLength={24} autoComplete="off" value={trackingInput} onChange={(event) => setTrackingInput(event.target.value.toUpperCase())} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={trackingContactInput} onChange={(event) => setTrackingContactInput(event.target.value)} /></label><button className="button secondary" disabled={statusLoading}>{statusLoading ? 'Checking…' : 'Check status'}</button></form>
       {trackedFno && <div className="submission-success public-batch-status" role="status" aria-busy={statusLoading}>
         <div className={`success-mark ${applicationStatuses.some((application) => application.status === 'REJECTED') ? 'rejected' : ''}`}>{applicationStatuses.length > 0 && applicationStatuses.every((application) => application.status === 'SANCTIONED') ? '✓' : applicationStatuses.some((application) => application.status === 'REJECTED') ? '!' : '…'}</div>
         <h2>{statusLoading ? 'Checking application status…' : statusError ? 'Could not check application status' : applicationStatuses.length === 0 ? 'No applications found' : applicationStatuses.some((application) => application.status === 'PENDING') ? 'Waiting for approval' : applicationStatuses.some((application) => application.status === 'REJECTED') ? 'Applications reviewed' : 'Applications approved'}</h2>
         <p>Application status for Force Number {trackedFno}. All leave periods in a submission share one review decision.</p>
         <div className="public-batch-status-list">{groupLeaveApplications(applicationStatuses).map((group, index) => { const first = group[0]; return <article className="public-batch-status-card grouped-status-card" key={first.application_group_id ?? first.id}><div><b>Application {index + 1}</b>{group.map((application) => <div className="grouped-status-period" key={application.id}><span>{leaveLabel(application.leave_type)} · {applicationPeriodLabel(application.start_date, application.end_date)}</span><small>FLP: {leaveRouteChoices.find((choice) => choice.value === application.flp_option)?.label ?? 'NIL'} · ADFLP: {leaveRouteChoices.find((choice) => choice.value === application.adflp_option)?.label ?? 'NIL'}</small></div>)}</div><span className={`status-pill ${first.status.toLowerCase()}`}>{first.status}</span>{group.find((application) => application.remarks)?.remarks && <p>{group.find((application) => application.remarks)?.remarks}</p>}</article> })}</div>
         {statusError && <ErrorText>{statusError}</ErrorText>}
-        {applicationStatuses.some((application) => application.status === 'PENDING') && <button className="button secondary" type="button" disabled={statusLoading} onClick={() => void loadApplicationStatus(trackedFno)}>{statusLoading ? 'Checking…' : 'Refresh status'}</button>}
+        {applicationStatuses.some((application) => application.status === 'PENDING') && <button className="button secondary" type="button" disabled={statusLoading} onClick={() => void loadApplicationStatus(trackedFno, trackedContact)}>{statusLoading ? 'Checking…' : 'Refresh status'}</button>}
       </div>}
       <form className="public-form" onSubmit={(event) => void submit(event)}>
         <div className="public-field-grid"><label>Full name<input required maxLength={120} autoComplete="name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label><label>Force Number<input required maxLength={24} value={form.fno} onChange={(e) => setForm({ ...form, fno: e.target.value.toUpperCase() })} /></label><label>Rank<select value={form.rank} onChange={(e) => setForm({ ...form, rank: e.target.value })}>{ranks.map((rank) => <option key={rank}>{rank}</option>)}</select></label><label>Platoon<input maxLength={40} value={form.platoon} onChange={(e) => setForm({ ...form, platoon: e.target.value })} /></label><label>Contact number<input required type="tel" maxLength={20} autoComplete="tel" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></label></div>

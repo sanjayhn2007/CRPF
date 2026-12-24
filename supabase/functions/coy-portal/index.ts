@@ -142,11 +142,15 @@ Deno.serve(async (req: Request) => {
     if (op === 'guest_leave_status') {
       const fno = String(body.fno ?? '').trim().toUpperCase()
       if (!/^[A-Z0-9/-]{1,24}$/.test(fno)) return response({ error: 'Enter a valid Force Number.' }, 400)
+      const contact = String(body.contact ?? '').replaceAll(/\D/g, '')
+      if (!/^\d{7,15}$/.test(contact)) return response({ error: 'Enter the contact number used in the application.' }, 400)
       const { data, error } = await admin.from('leave_applications')
-        .select('id,application_group_id,status,remarks,start_date,end_date,leave_type,flp_option,adflp_option')
+        .select('id,application_group_id,status,remarks,start_date,end_date,leave_type,flp_option,adflp_option,contact')
         .ilike('fno', fno).order('created_at', { ascending: false }).limit(120)
       if (error) throw error
-      return response({ applications: data ?? [] })
+      const applications = (data ?? []).filter((item) => String(item.contact ?? '').replaceAll(/\D/g, '') === contact)
+        .map(({ contact: _contact, ...item }) => item)
+      return response({ applications })
     }
 
     if (op === 'submit_guest_leave_batch' || (op === 'submit_guest_leave' && Array.isArray((body.application ?? {}).periods))) {
