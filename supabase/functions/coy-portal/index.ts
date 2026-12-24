@@ -13,37 +13,28 @@ const secretKey = secretKeys.default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'
 const admin = createClient(projectUrl, secretKey, { auth: { autoRefreshToken: false, persistSession: false } })
 const publicClient = createClient(projectUrl, publicKey, { auth: { autoRefreshToken: false, persistSession: false } })
 const ranks = new Set(['INSP', 'SI', 'ASI', 'HC', 'CT'])
-const generalHolidayDates2027 = new Set([
-  '2027-01-14', '2027-01-26', '2027-03-10', '2027-03-23', '2027-03-26', '2027-04-19', '2027-05-17', '2027-05-20',
-  '2027-06-16', '2027-08-15', '2027-10-02', '2027-10-08', '2027-10-09', '2027-10-29', '2027-11-14', '2027-12-25',
-])
-const restrictedHolidayDates2027 = new Set([
-  '2027-01-01', '2027-01-15', '2027-02-11', '2027-02-19', '2027-02-20', '2027-03-02', '2027-03-05', '2027-03-06',
-  '2027-03-22', '2027-03-28', '2027-04-07', '2027-04-14', '2027-04-15', '2027-05-09', '2027-07-05', '2027-08-15',
-  '2027-08-17', '2027-09-04', '2027-09-12', '2027-10-06', '2027-10-07', '2027-10-15', '2027-10-18', '2027-10-28',
-  '2027-10-30', '2027-10-31', '2027-11-04', '2027-11-24', '2027-12-12', '2027-12-24',
-])
 const daysFor = (start: string, end: string) => {
   const first = Date.parse(`${start}T00:00:00Z`); const last = Date.parse(`${end}T00:00:00Z`)
-  if (!Number.isFinite(first) || !Number.isFinite(last) || last < first) return 0
-  let count = 0
-  for (let stamp = first; stamp <= last; stamp += 86_400_000) {
-    const date = new Date(stamp).toISOString().slice(0, 10)
-    if (new Date(stamp).getUTCDay() !== 0 && !generalHolidayDates2027.has(date)) count += 1
-  }
-  return count
+  return Number.isFinite(first) && Number.isFinite(last) && last >= first ? Math.floor((last - first) / 86_400_000) + 1 : 0
+}
+const normalizeGuestLeaveType = (value: unknown) => {
+  const type = String(value ?? '').trim().toUpperCase()
+  if (['E_L', 'EL', 'E/L', 'EARNED LEAVE'].includes(type)) return 'E_L'
+  if (['C_L', 'CL', 'C/L', 'CASUAL LEAVE'].includes(type)) return 'C_L'
+  if (['R_H', 'RH', 'R/H', 'RESTRICTED HOLIDAY'].includes(type)) return 'R_H'
+  return type
 }
 
 type UserInput = { fno: string; rank: string; full_name: string; platoon?: string }
 type RailTrainInput = { from: string; to: string; train_number: string; train_name: string; coach: string; serial: string; journey_date: string }
 type Actor = { id: string; fno: string; role: string; status: string }
 
-function normalizeRailTrains(value: unknown, fallbackDate = ''): RailTrainInput[] | null {
+function normalizeRailTrains(value: unknown): RailTrainInput[] | null {
   if (!Array.isArray(value) || value.length < 1 || value.length > 8) return null
   const trains = value.map((item) => ({
     from: String(item?.from ?? '').trim(), to: String(item?.to ?? '').trim(),
     train_number: String(item?.train_number ?? '').trim(), train_name: String(item?.train_name ?? '').trim(),
-    coach: String(item?.coach ?? '').trim(), serial: String(item?.serial ?? '').trim(), journey_date: String(item?.journey_date || fallbackDate).trim(),
+    coach: String(item?.coach ?? '').trim(), serial: String(item?.serial ?? '').trim(), journey_date: String(item?.journey_date ?? '').trim(),
   }))
   return trains.every((train) => train.from.length > 0 && train.from.length <= 100 && train.to.length > 0 && train.to.length <= 100
     && train.train_number.length > 0 && train.train_number.length <= 20 && train.train_name.length > 0 && train.train_name.length <= 100
@@ -145,53 +136,42 @@ Deno.serve(async (req: Request) => {
     if (op === 'public_policy') {
       const { data, error } = await admin.from('leave_policy').select('leave_year,el_quota,cl_quota').eq('id', true).single()
       if (error || !data) throw error ?? new Error('Leave policy is not configured')
-      return response({ policy: { ...data, cl_quota: 15 } })
+      return response({ policy: data })
     }
 
     if (op === 'guest_leave_status') {
       const fno = String(body.fno ?? '').trim().toUpperCase()
       if (!/^[A-Z0-9/-]{1,24}$/.test(fno)) return response({ error: 'Enter a valid Force Number.' }, 400)
       const { data, error } = await admin.from('leave_applications')
-        .select('id,status,remarks,start_date,end_date,leave_type,onward_ticket_date,return_ticket_date')
+        .select('id,application_group_id,status,remarks,start_date,end_date,leave_type,flp_option,adflp_option')
         .ilike('fno', fno).order('created_at', { ascending: false }).limit(120)
       if (error) throw error
       return response({ applications: data ?? [] })
     }
 
-    if (op === 'submit_guest_leave_batch') {
+    if (op === 'submit_guest_leave_batch' || (op === 'submit_guest_leave' && Array.isArray((body.application ?? {}).periods))) {
       const input = body.application ?? {}
+      const validRouteOptions = ['HOME_TOWN_TO_DUTY_PLACE', 'DUTY_PLACE_TO_HOME_TOWN', 'BOTH_SIDE', 'NIL']
+      const flpOption = String(input.flp_option ?? 'NIL')
+      const adflpOption = String(input.adflp_option ?? 'NIL')
+      if (!validRouteOptions.includes(flpOption) || !validRouteOptions.includes(adflpOption)) {
+        return response({ error: 'Choose one valid option for FLP and ADFLP.' }, 400)
+      }
       const periods = input.periods
       if (!Array.isArray(periods) || !periods.length || periods.length > 120) return response({ error: 'Add at least one leave date period.' }, 400)
       const validPeriods = periods.map((period: Record<string, unknown>) => ({
-        leave_type: String(period?.leave_type ?? ''), start_date: String(period?.start_date ?? ''), end_date: String(period?.end_date ?? ''),
+        leave_type: normalizeGuestLeaveType(period?.leave_type ?? period?.leaveType ?? period?.type), start_date: String(period?.start_date ?? period?.startDate ?? ''), end_date: String(period?.end_date ?? period?.endDate ?? ''), requested_days: Number(period?.requested_days ?? period?.days),
       }))
-      if (validPeriods.some((period) => !['E_L', 'C_L', 'R_H'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date) && period.leave_type !== 'R_H')) {
-        return response({ error: 'Choose valid E/L, C/L or R/H dates.' }, 400)
+      if (validPeriods.some((period) => !['E_L', 'C_L'].includes(period.leave_type) || !daysFor(period.start_date, period.end_date)
+        || !Number.isInteger(period.requested_days) || period.requested_days < 1 || period.requested_days > daysFor(period.start_date, period.end_date))) {
+        return response({ error: 'Enter valid leave days and choose a month for each E/L or C/L entry.' }, 400)
       }
-      if (validPeriods.some((period) => period.leave_type === 'R_H' && (period.start_date !== period.end_date || !restrictedHolidayDates2027.has(period.start_date)))) return response({ error: 'Choose dates from the 2027 R/H list.' }, 400)
-      if (validPeriods.filter((period) => period.leave_type === 'R_H').length > 2) return response({ error: 'Each person may select up to two R/H dates per year.' }, 400)
-      const rhDates = validPeriods.filter((period) => period.leave_type === 'R_H').map((period) => period.start_date)
-      if (validPeriods.some((period) => period.leave_type !== 'R_H' && rhDates.some((date) => date >= period.start_date && date <= period.end_date))) return response({ error: 'An R/H date cannot overlap an E/L or C/L period.' }, 400)
-      const firstLeaveDate = validPeriods.map((period) => period.start_date).sort()[0] ?? ''
-      const lastLeaveDate = validPeriods.map((period) => period.end_date).sort().at(-1) ?? ''
-      const validTicketDirections = new Set(['DUTY_TO_HOME', 'HOME_TO_DUTY', 'BOTH'])
-      if (input.govt_ticket && (!validTicketDirections.has(String(input.flp_direction ?? '')) || !validTicketDirections.has(String(input.adflp_direction ?? '')))) return response({ error: 'Choose FLP and ADFLP journey directions.' }, 400)
-      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains, firstLeaveDate) : []
+      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && (!outboundTrains || input.ticket_mode !== 'RAIL')) return response({ error: 'Add complete rail train options.' }, 400)
-      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains, lastLeaveDate) : []
+      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Choose a journey date and complete every outbound train option.' }, 400)
       if (input.return_ticket && (!input.govt_ticket || !returnTrains)) return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
-      const totals = validPeriods.reduce((sum, period) => {
-        const days = daysFor(period.start_date, period.end_date)
-        if (period.leave_type === 'E_L') sum.el += days
-        else if (period.leave_type === 'C_L') sum.cl += days
-        return sum
-      }, { el: 0, cl: 0 })
-      const { data: policy, error: policyError } = await admin.from('leave_policy').select('leave_year,el_quota,cl_quota').eq('id', true).single()
-      if (policyError || !policy) throw policyError ?? new Error('Leave policy is not configured')
-      const clQuota = Math.min(Number(policy.cl_quota) || 15, 15)
-      if (totals.el > policy.el_quota || totals.cl > clQuota) return response({ error: `Selected periods exceed the annual balance. E/L: ${totals.el}/${policy.el_quota}, C/L: ${totals.cl}/${clQuota}.` }, 400)
-      const { data: applicationIds, error } = await admin.rpc('submit_guest_leave_batch', {
+      const { data: applicationIds, error } = await admin.rpc('submit_guest_month_leave_batch', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
         p_contact: input.contact, p_reason: input.reason ?? '', p_periods: validPeriods,
         p_ticket: Boolean(input.govt_ticket), p_ticket_trains: outboundTrains, p_onward_ticket_date: outboundTrains?.[0]?.journey_date ?? null,
@@ -199,41 +179,36 @@ Deno.serve(async (req: Request) => {
         p_return_trains: returnTrains,
       })
       if (error) throw error
-      if (input.govt_ticket && Array.isArray(applicationIds) && applicationIds.length) {
-        const { error: directionError } = await admin.from('leave_applications').update({
-          flp_direction: input.flp_direction, adflp_direction: input.adflp_direction,
-        }).in('id', applicationIds)
-        if (directionError) throw directionError
-      }
+      const applicationGroupId = crypto.randomUUID()
+      const { error: routeError } = await admin.from('leave_applications')
+        .update({ application_group_id: applicationGroupId, flp_option: flpOption, adflp_option: adflpOption })
+        .in('id', Array.isArray(applicationIds) ? applicationIds.map(String) : [])
+      if (routeError) throw routeError
       await log(null, 'GUEST_LEAVE_BATCH_SUBMITTED', String(input.fno ?? '').toUpperCase(), null, { application_ids: applicationIds, periods: validPeriods.length })
-      return response({ application_ids: applicationIds })
+      return response({ application_group_id: applicationGroupId, application_ids: applicationIds })
     }
 
     if (op === 'submit_guest_leave') {
       const input = body.application ?? {}
-      if (!['E_L', 'C_L'].includes(String(input.leave_type ?? ''))) {
-        return response({ error: 'Choose Earned Leave (E/L) or Casual Leave (C/L).' }, 400)
+      const leaveType = normalizeGuestLeaveType(input.leave_type ?? input.leaveType ?? input.type)
+      if (!['E_L', 'C_L'].includes(leaveType)) {
+        return response({ error: 'Select an E/L or C/L period before submitting.' }, 400)
       }
       if (Boolean(input.govt_ticket) && input.ticket_mode !== 'RAIL') {
         return response({ error: 'Government ticket transport is limited to Rail.' }, 400)
       }
-      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains, String(input.start_date ?? '')) : []
+      const outboundTrains = input.govt_ticket ? normalizeRailTrains(input.ticket_trains) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Add at least one complete rail route, train number, train name and coach option.' }, 400)
-      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains, String(input.end_date ?? '')) : []
+      const returnTrains = input.return_ticket ? normalizeRailTrains(input.return_trains) : []
       if (input.govt_ticket && !outboundTrains) return response({ error: 'Choose a journey date and complete every outbound train option.' }, 400)
       if (input.return_ticket && (!input.govt_ticket || !returnTrains)) {
         return response({ error: 'Choose a journey date and complete every return train option.' }, 400)
       }
-      const { data: policy, error: policyError } = await admin.from('leave_policy').select('el_quota,cl_quota').eq('id', true).single()
-      if (policyError || !policy) throw policyError ?? new Error('Leave policy is not configured')
       const requestedDays = daysFor(String(input.start_date ?? ''), String(input.end_date ?? ''))
-      const clQuota = Math.min(Number(policy.cl_quota) || 15, 15)
-      if (!requestedDays || (input.leave_type === 'C_L' && requestedDays > clQuota) || (input.leave_type === 'E_L' && requestedDays > policy.el_quota)) {
-        return response({ error: `Requested dates exceed the annual balance. E/L: ${policy.el_quota}, C/L: ${clQuota}.` }, 400)
-      }
+      if (!requestedDays) return response({ error: 'Choose valid leave dates.' }, 400)
       const { data: applicationId, error } = await admin.rpc('submit_guest_leave_with_trains', {
         p_fno: input.fno, p_rank: input.rank, p_full_name: input.full_name, p_platoon: input.platoon,
-        p_leave_type: input.leave_type, p_start: input.start_date, p_end: input.end_date,
+        p_leave_type: leaveType, p_start: input.start_date, p_end: input.end_date,
         p_contact: input.contact, p_reason: input.reason ?? '', p_ticket: Boolean(input.govt_ticket),
         p_ticket_trains: outboundTrains, p_onward_ticket_date: outboundTrains?.[0]?.journey_date ?? null, p_return_ticket: Boolean(input.return_ticket),
         p_return_ticket_date: returnTrains?.[0]?.journey_date ?? null, p_return_trains: returnTrains,
@@ -308,7 +283,7 @@ Deno.serve(async (req: Request) => {
         profile: item.profile_id ? ((profileById.get(item.profile_id) as { fno: string; full_name: string; rank: string } | undefined) ?? null) : null,
       }))
       return response({
-        policy: { ...policyRes.data, cl_quota: 15 },
+        policy: policyRes.data,
         leaves,
         requests,
         profiles: profilesRes.data ?? [],

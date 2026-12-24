@@ -127,15 +127,28 @@ tbody tr:last-child td { border-bottom: 0; }
 .public-form-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; padding-bottom: 20px; border-bottom: 1px solid #edf0eb; }
 .public-form-heading .eyebrow { color: #19714e; }
 .public-form-heading h2 { margin: 6px 0; font: 800 24px Manrope,sans-serif; letter-spacing: -.5px; }
+.public-form-heading .application-legacy-heading { max-width: 620px; margin: 8px 0 5px; color: #176247; font-size: clamp(21px, 3vw, 30px); line-height: 1.2; letter-spacing: -.7px; }
+.public-form-heading h3 { margin: 0 0 7px; color: #a77b27; font: 800 15px Manrope,sans-serif; }
 .public-form-heading p { margin: 0; max-width: 590px; color: #758078; font-size: 12px; line-height: 1.6; }
 .quota-note { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 12px; border-radius: 8px; background: #f3f7f1; color: #526256; font-size: 10px; white-space: nowrap; }
 .quota-note b { color: #175a40; }
 .public-form { display: grid; gap: 18px; padding-top: 20px; }
 .public-field-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px 18px; }
 .public-form label { display: grid; gap: 7px; color: #39493e; font-size: 11px; font-weight: 700; }
-.public-form input:not([type=checkbox]), .public-form select, .public-form textarea { width: 100%; min-height: 43px; padding: 10px 12px; border: 1px solid #d9e1d8; border-radius: 8px; color: #27382e; background: #fff; font: 400 13px inherit; outline: none; }
+.public-form input:not([type=checkbox]):not([type=radio]), .public-form select, .public-form textarea { width: 100%; min-height: 43px; padding: 10px 12px; border: 1px solid #d9e1d8; border-radius: 8px; color: #27382e; background: #fff; font: 400 13px inherit; outline: none; }
 .public-form textarea { resize: vertical; min-height: 88px; }
-.public-form input:focus, .public-form select:focus, .public-form textarea:focus { border-color: #2a8058; box-shadow: 0 0 0 3px #2a80581c; }
+.leave-route-choice-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.leave-route-choices { min-width: 0; margin: 0; padding: 12px; border: 1px solid #dce6dc; border-radius: 10px; background: #f8fbf7; }
+.leave-route-choices legend { padding: 0 5px; color: #176247; font-size: 12px; font-weight: 800; letter-spacing: .4px; }
+.leave-route-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.leave-route-options label { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; border: 1px solid #e1e8df; border-radius: 7px; background: white; color: #34483b; font-size: 11px; font-weight: 600; }
+.leave-route-options label span { min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.leave-route-options input[type=checkbox] { appearance: none; display: block; width: 18px; height: 18px; flex: 0 0 18px; margin: 0; border: 1.5px solid #91a394; border-radius: 4px; background: #fff; cursor: pointer; }
+.leave-route-options input[type=checkbox]:checked { border-color: #176246; background: #176246; }
+.leave-route-options input[type=checkbox]:checked::after { content: '✓'; display: grid; width: 100%; height: 100%; place-items: center; color: white; font-size: 13px; font-weight: 800; line-height: 1; }
+.leave-route-options input[type=checkbox]:focus-visible { outline: 3px solid #d88a3180; outline-offset: 2px; }
+.route-choice-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.public-form input:not([type=radio]):focus, .public-form select:focus, .public-form textarea:focus { border-color: #2a8058; box-shadow: 0 0 0 3px #2a80581c; }
 .public-form .public-checkbox { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid #e6ebe4; border-radius: 8px; background: #fafbf9; }
 .public-form .public-checkbox input { width: 17px; height: 17px; accent-color: #176246; }
 .public-leave-calendar { min-width: 0; margin: 0; padding: 16px; border: 1px solid #dce7df; border-radius: 10px; background: #f8fbf8; }
@@ -197,6 +210,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .add-leave-period > span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: #e8f3e9; color: #176341; font-size: 18px; line-height: 1; }
 .leave-quota-error { margin: 2px 0 0; color: #a33c32; font-size: 12px; line-height: 1.5; }
 .public-calendar-sections { display: grid; gap: 14px; }
+.public-year-select { width: min(100%, 240px); }
+.monthly-leave-list { display: grid; gap: 9px; }
+.monthly-leave-entry { display: grid; gap: 10px; padding: 12px; border: 1px solid #dfe7dc; border-radius: 10px; background: #fff; }
+.monthly-leave-entry-heading { display: flex; align-items: center; gap: 10px; }
+.monthly-leave-entry-heading b { color: #354b39; font-size: 12px; }
+.monthly-leave-entry-heading .rail-remove-option { position: static; margin-left: auto; }
+.monthly-leave-entry-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .public-period-help { margin: -2px 0 2px; color: #718075; font-size: 12px; line-height: 1.55; }
 .public-batch-status { display: grid; justify-items: center; gap: 10px; }
 .public-batch-status-list { display: grid; gap: 8px; width: min(100%, 620px); margin: 8px auto 10px; text-align: left; }
@@ -206,9 +226,54 @@ tbody tr:last-child td { border-bottom: 0; }
 .public-batch-status-card span { color: #718075; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .public-batch-status-card small { color: #8a958b; font-size: 9px; overflow-wrap: anywhere; }
 .public-batch-status-card > p { grid-column: 1 / -1; margin: 0; padding-top: 6px; border-top: 1px solid #e5ebe3; color: #58685b; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.grouped-status-card { align-items: start; }
+.grouped-status-period { display: grid; gap: 3px; padding-top: 6px; }
+.grouped-admin-periods { display: grid; gap: 6px; margin-top: 10px; }
+.grouped-admin-period { display: grid; grid-template-columns: minmax(70px, .5fr) minmax(0, 1.4fr) auto; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid #edf0e9; border-radius: 7px; background: #fbfcf9; }
+.grouped-admin-period span { color: #9ba095; font-size: 8px; letter-spacing: .4px; }
+.grouped-admin-period b { color: #596251; font-size: 10px; }
+.grouped-admin-period small { color: #788174; font-size: 9px; }
 .public-status-lookup { display: flex; align-items: end; gap: 10px; margin: 14px 0; padding: 14px; border: 1px solid #e1e9e0; border-radius: 10px; background: #fafcf9; }
+.status-lookup-copy { display: grid; flex: 1.15; gap: 4px; align-self: center; }
+.status-lookup-copy b { color: #344a38; font: 800 12px Manrope,sans-serif; }
+.status-lookup-copy span { color: #788579; font-size: 10px; line-height: 1.45; }
 .public-status-lookup label { display: grid; flex: 1; gap: 6px; color: #425548; font-size: 11px; font-weight: 700; }
 .public-status-lookup input { width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid #d8e1d8; border-radius: 7px; background: white; color: #26392d; }
+.annual-holiday-calendar { display: grid; gap: 18px; padding: 20px; border: 1px solid #dce5dd; border-radius: 18px; background: #fff; }
+.holiday-calendar-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.holiday-calendar-heading h3 { margin: 8px 0 7px; color: #24382c; font: 800 20px Manrope,sans-serif; }
+.holiday-calendar-heading p { max-width: 790px; margin: 0; color: #758078; font-size: 12px; line-height: 1.6; }
+.holiday-legend { display: flex; flex: 0 0 auto; gap: 8px; }
+.holiday-chip { display: inline-grid; min-width: 38px; min-height: 34px; place-items: center; border-radius: 10px; font-size: 11px; font-weight: 800; }
+.holiday-chip.gh { color: #18734e; background: #e4f2e9; }
+.holiday-chip.rh { color: #98620a; background: #fff0cd; }
+.holiday-chip.sun { color: #59516e; background: #f0eef5; }
+.holiday-month-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+.holiday-month { min-width: 0; padding: 12px; border: 1px solid #e0e8e1; border-radius: 14px; }
+.holiday-month h4 { margin: 0 0 10px; color: #304334; font: 800 12px Manrope,sans-serif; }
+.holiday-days-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 3px; }
+.holiday-weekday { display: grid; min-height: 20px; place-items: center; color: #8b978d; font-size: 8px; }
+.holiday-day { display: grid; min-height: 28px; align-content: center; justify-items: center; gap: 1px; border-radius: 7px; color: #35473a; font-size: 10px; }
+.holiday-day.empty { visibility: hidden; }
+.holiday-day small { font-size: 6px; line-height: 1; }
+.holiday-day.sunday { color: #514867; background: #f0eef5; }
+.holiday-day.gh { color: #176b49; background: #e2f1e8; }
+.holiday-day.rh { color: #95610c; background: #fff0cd; }
+.holiday-day b { font-weight: 800; }
+.public-calendar-sections { align-items: start; }
+.leave-days-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.leave-days-fields label:last-child { grid-column: 1 / -1; }
+.leave-days-fields input[readonly] { color: #65776a; background: #f5f7f3; }
+.leave-period-hint { margin: 0; color: #77847a; font-size: 10px; line-height: 1.5; }
+.restricted-holiday-picker { min-width: 0; padding: 15px; border: 1px solid #dce7df; border-radius: 12px; background: #f8fbf8; }
+.restricted-holiday-picker legend { padding: 0 8px; color: #23664a; font-size: 13px; font-weight: 800; }
+.restricted-holiday-picker .leave-calendar-summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.restricted-holiday-picker .leave-calendar-summary p { color: #77847a; font-size: 11px; line-height: 1.5; }
+.restricted-holiday-list { display: grid; gap: 6px; margin: 9px 0; }
+.restricted-holiday-list > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; color: #405442; background: #fff0cd; font-size: 11px; font-weight: 700; }
+.restricted-holiday-add { display: flex; align-items: end; gap: 10px; margin-top: 12px; }
+.restricted-holiday-add label { display: grid; flex: 1; gap: 6px; color: #425548; font-size: 11px; font-weight: 700; }
+.restricted-holiday-add select { min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid #d8e1d8; border-radius: 7px; background: white; }
 .return-ticket-toggle { margin-top: 2px; font-weight: 700; }
 .return-ticket-details { display: grid; gap: 12px; padding: 14px; border: 1px solid #e3e7d5; border-radius: 10px; background: #fffdf5; }
 .rail-review-details { display: grid; gap: 10px; margin-top: 10px; }
@@ -238,10 +303,21 @@ tbody tr:last-child td { border-bottom: 0; }
   .public-form-heading { display: grid; gap: 12px; align-items: start; }
   .public-form-heading h2 { font-size: 21px; }
   .public-status-lookup { align-items: stretch; flex-direction: column; }
+  .holiday-calendar-heading { flex-direction: column; gap: 12px; }
+  .annual-holiday-calendar { padding: 14px; border-radius: 12px; }
+  .holiday-calendar-heading h3 { font-size: 17px; }
+  .holiday-month-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .holiday-month { padding: 8px; }
+  .holiday-day { min-height: 24px; font-size: 9px; }
+  .restricted-holiday-add { align-items: stretch; flex-direction: column; }
+  .leave-days-fields { grid-template-columns: 1fr; }
+  .leave-days-fields label:last-child { grid-column: auto; }
   .quota-note { justify-self: start; white-space: normal; }
   .public-field-grid { grid-template-columns: minmax(0,1fr); gap: 13px; }
   .public-submit { width: 100%; }
   .public-form { gap: 15px; }
+  .leave-route-choice-grid { grid-template-columns: 1fr; }
+  .leave-route-options { grid-template-columns: 1fr; }
   .auth-card-actions { margin-top: -8px; }
 }
 
